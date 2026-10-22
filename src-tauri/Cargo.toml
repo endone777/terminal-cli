@@ -1,0 +1,62 @@
+[package]
+name = "orbit"
+version = "0.1.0"
+description = "Modern terminal & SSH client"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "orbit_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.9"
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"
+toml = "0.9"
+which = "8"
+thiserror = "2"
+log = "0.4"
+tauri-plugin-opener = "2"
+rusqlite = { version = "0.40", features = ["bundled"] }
+russh = { version = "0.64", default-features = false, features = ["flate2", "ring", "rsa"] }
+tokio = { version = "1", features = ["sync", "time", "net", "macros", "io-util", "rt-multi-thread", "process"] }
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+zeroize = "1"
+sysinfo = "0.36.1"
+russh-sftp = "3"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+des = "0.9"
+flate2 = "1"
+tauri-plugin-notification = "2"
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+futures-util = "0.3"
+
+# Debug builds keep line numbers for backtraces but no full debug info:
+# full info made target/debug grow past 25 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-global-shortcut = "2"

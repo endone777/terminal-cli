@@ -1,0 +1,41 @@
+{
+  "id": "one-dark",
+  "name": "One Dark",
+  "type": "dark",
+  "terminal": {
+    "background": "#282c34",
+    "foreground": "#abb2bf",
+    "cursor": "#528bff",
+    "cursorAccent": "#282c34",
+    "selectionBackground": "#3e4451cc",
+    "black": "#282c34",
+    "red": "#e06c75",
+    "green": "#98c379",
+    "yellow": "#e5c07b",
+    "blue": "#61afef",
+    "magenta": "#c678dd",
+    "cyan": "#56b6c2",
+    "white": "#abb2bf",
+    "brightBlack": "#5c6370",
+    "brightRed": "#e06c75",
+    "brightGreen": "#98c379",
+    "brightYellow": "#e5c07b",
+    "brightBlue": "#61afef",
+    "brightMagenta": "#c678dd",
+    "brightCyan": "#56b6c2",
+    "brightWhite": "#ffffff"
+  },
+  "ui": {
+    "bg": "#1e2127",
+    "surface": "#21252b",
+    "surface2": "#2c313a",
+    "border": "#2c313a",
+    "text": "#d7dae0",
+    "textMuted": "#7f848e",
+    "accent": "#61afef",
+    "accent2": "#c678dd",
+    "success": "#98c379",
+    "warning": "#e5c07b",
+    "danger": "#e06c75"
+  }
+}

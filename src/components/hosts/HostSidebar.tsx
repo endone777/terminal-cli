@@ -1,0 +1,611 @@
+import {
+  Database,
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  FileDown,
+  Folder as FolderIcon,
+  FolderOpen,
+  FolderPlus,
+  KeyRound,
+  Monitor,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Server,
+  Trash2,
+  X,
+  type LucideProps,
+} from "lucide-react";
+import { useMemo, useState, type DragEvent } from "react";
+
+import { ContextMenu } from "@/components/layout/ContextMenu";
+import { FOLDER_ICONS } from "@/components/hosts/folderIcons";
+import { formatError, t, useT } from "@/i18n";
+import { allHosts, arranged, buildTree, gridOf, type FolderNode } from "@/lib/folderTree";
+import type { Host } from "@/lib/ipc";
+import { newId } from "@/lib/panes";
+import { connectHost, quickConnect } from "@/lib/ssh";
+import { hostAddress, hostLabel, looksLikeDestination, useHosts } from "@/stores/hosts";
+import { useTabs } from "@/stores/tabs";
+import { useUi } from "@/stores/ui";
+
+/** What is being dragged: a host (by id) or a folder (by path). */
+type Drag = { kind: "host"; id: string } | { kind: "folder"; path: string };
+let dragging: Drag | null = null;
+
+export function HostSidebar() {
+  const t = useT();
+  const hosts = useHosts((s) => s.hosts);
+  const folders = useHosts((s) => s.folders);
+  const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [rootOver, setRootOver] = useState(false);
+
+  const tree = useMemo(() => buildTree(folders, hosts), [folders, hosts]);
+  const q = query.trim().toLowerCase();
+  const found = useMemo(
+    () =>
+      q
+        ? allHosts(tree).filter((h) =>
+            [h.name, h.host, h.user, h.group, `${h.user}@${h.host}:${h.port}`].some((v) =>
+              v.toLowerCase().includes(q),
+            ),
+          )
+        : [],
+    [q, tree],
+  );
+
+  const importConfig = async () => {
+    try {
+      const n = await useHosts.getState().importSshConfig();
+      setNotice(n ? t("hosts.imported", { n }) : t("hosts.nothingNew"));
+    } catch (err) {
+      setNotice(formatError(err));
+    }
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const fail = (err: unknown) => {
+    setNotice(formatError(err));
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  // Dropping on the empty area: hosts go to the end of the root, folders to the top level.
+  const dropOnRoot = (e: DragEvent) => {
+    e.preventDefault();
+    setRootOver(false);
+    void dropInto("", null, false).catch(fail);
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-9 items-center gap-1 pr-1.5 pl-3">
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
+          {t("hosts.title")}
+        </span>
+        <div className="flex-1" />
+        <SmallButton title={t("hosts.new")} onClick={() => useHosts.getState().edit({})}>
+          <Plus size={14} />
+        </SmallButton>
+        <SmallButton title={t("folders.new")} onClick={() => newFolder("")}>
+          <FolderPlus size={14} />
+        </SmallButton>
+        <SmallButton title={t("hosts.import")} onClick={() => void importConfig()}>
+          <FileDown size={14} />
+        </SmallButton>
+        <SmallButton
+          title={t("hosts.closeHint")}
+          onClick={() => useHosts.getState().toggleSidebar(false)}
+        >
+          <X size={14} />
+        </SmallButton>
+      </div>
+
+      <div className="px-2 pb-2">
+        <div className="flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+          <Search size={13} className="text-muted" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              if (found[0]) connectHost(found[0]);
+              else if (looksLikeDestination(query)) quickConnect(query);
+            }}
+            placeholder={t("hosts.search")}
+            className="w-full bg-transparent py-1.5 text-fg outline-none placeholder:text-muted"
+          />
+        </div>
+      </div>
+
+      {notice && (
+        <div className="mx-2 mb-2 rounded-md bg-accent/10 px-2 py-1.5 text-xs text-fg">
+          {notice}
+        </div>
+      )}
+
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto px-1 pb-6 ${rootOver ? "bg-accent/5" : ""}`}
+        onDragOver={(e) => {
+          if (!dragging || e.defaultPrevented) return;
+          e.preventDefault();
+          setRootOver(true);
+        }}
+        onDragLeave={() => setRootOver(false)}
+        onDrop={dropOnRoot}
+      >
+        {hosts.length === 0 && folders.length === 0 && (
+          <EmptyState onImport={() => void importConfig()} />
+        )}
+        {q ? (
+          found.length ? (
+            found.map((h) => <HostRow key={h.id} host={h} showPath onError={fail} />)
+          ) : (
+            <div className="px-3 py-4 text-center text-xs text-muted">
+              {looksLikeDestination(query) ? (
+                <button className="text-accent hover:underline" onClick={() => quickConnect(query)}>
+                  {t("hosts.connectTo", { q: query })}
+                </button>
+              ) : (
+                t("hosts.noMatches")
+              )}
+            </div>
+          )
+        ) : (
+          <FolderBody node={tree} depth={0} onError={fail} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Subfolders first, then the folder's own hosts. */
+function FolderBody({
+  node,
+  depth,
+  onError,
+}: {
+  node: FolderNode;
+  depth: number;
+  onError: (e: unknown) => void;
+}) {
+  return (
+    <>
+      {node.children.map((c) => (
+        <FolderItem key={c.path} node={c} depth={depth} onError={onError} />
+      ))}
+      {node.hosts.map((h) => (
+        <div key={h.id} style={{ paddingLeft: depth * 12 }}>
+          <HostRow host={h} siblings={node.hosts} onError={onError} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Moves what is being dragged into `folder` (before / after a host there, or at the end). */
+async function dropInto(folder: string, target: Host | null, after: boolean) {
+  const d = dragging;
+  dragging = null;
+  if (!d) return;
+  const store = useHosts.getState();
+  if (d.kind === "folder") {
+    const name = d.path.slice(d.path.lastIndexOf("/") + 1);
+    const to = folder ? `${folder}/${name}` : name;
+    if (to !== d.path) await store.moveFolder(d.path, to);
+    return;
+  }
+  const siblings = store.hosts
+    .filter((h) => h.group === folder)
+    .sort((a, b) => a.position - b.position)
+    .map((h) => h.id);
+  await store.arrange(folder, arranged(siblings, d.id, target?.id ?? null, after));
+}
+
+function FolderItem({
+  node,
+  depth,
+  onError,
+}: {
+  node: FolderNode;
+  depth: number;
+  onError: (e: unknown) => void;
+}) {
+  const t = useT();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [over, setOver] = useState<"before" | "into" | "after" | null>(null);
+  const collapsed = node.folder?.collapsed ?? false;
+  const Icon = (node.folder?.icon && FOLDER_ICONS[node.folder.icon]) || null;
+  const count = allHosts(node).length;
+  const color = node.folder?.color ?? undefined;
+
+  return (
+    <div>
+      <div
+        draggable
+        onDragStart={(e) => {
+          dragging = { kind: "folder", path: node.path };
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", node.path);
+        }}
+        onDragOver={(e) => {
+          if (!dragging) return;
+          // A folder cannot go into itself or below itself.
+          if (dragging.kind === "folder" && (node.path + "/").startsWith(dragging.path + "/"))
+            return;
+          e.preventDefault();
+          e.stopPropagation();
+          // Folders dropped near the top or bottom edge go beside this one.
+          const r = e.currentTarget.getBoundingClientRect();
+          const y = (e.clientY - r.top) / r.height;
+          setOver(
+            dragging.kind === "folder" ? (y < 0.3 ? "before" : y > 0.7 ? "after" : "into") : "into",
+          );
+        }}
+        onDragLeave={() => setOver(null)}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const where = over;
+          setOver(null);
+          const done =
+            where === "into" || !where
+              ? dropInto(node.path, null, false)
+              : placeFolderBeside(node.path, where === "after");
+          void done.catch(onError);
+        }}
+        onClick={() => void useHosts.getState().toggleFolder(node.path)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        style={{ paddingLeft: 4 + depth * 12 }}
+        className={`group relative flex cursor-default items-center gap-1 rounded-md py-1 pr-1 text-[12px] ${
+          over === "into" ? "bg-accent/15 ring-1 ring-accent/50" : "hover:bg-surface-2/70"
+        } ${over === "before" ? "before:absolute before:inset-x-1 before:top-0 before:h-0.5 before:bg-accent" : ""} ${
+          over === "after"
+            ? "after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-accent"
+            : ""
+        }`}
+      >
+        {collapsed ? (
+          <ChevronRight size={12} className="shrink-0 text-muted" />
+        ) : (
+          <ChevronDown size={12} className="shrink-0 text-muted" />
+        )}
+        {Icon ? (
+          <Icon size={13} className="shrink-0" style={{ color: color ?? "var(--ui-text-muted)" }} />
+        ) : collapsed ? (
+          <FolderIcon
+            size={13}
+            className="shrink-0"
+            style={{ color: color ?? "var(--ui-text-muted)" }}
+          />
+        ) : (
+          <FolderOpen
+            size={13}
+            className="shrink-0"
+            style={{ color: color ?? "var(--ui-text-muted)" }}
+          />
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium text-fg/90">{node.name}</span>
+        <span className="text-[10.5px] text-muted group-hover:hidden">{count}</span>
+        <div className="hidden items-center group-hover:flex" onClick={(e) => e.stopPropagation()}>
+          {count > 0 && (
+            <SmallButton title={t("folders.connectAll")} onClick={() => connectAll(node, "tabs")}>
+              <Play size={12} />
+            </SmallButton>
+          )}
+          <SmallButton
+            title={t("folders.newHostHere")}
+            onClick={() => useHosts.getState().edit({ group: node.path })}
+          >
+            <Plus size={12} />
+          </SmallButton>
+          <SmallButton
+            title={t("folders.menu")}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.left, y: r.bottom + 2 });
+            }}
+          >
+            <Ellipsis size={12} />
+          </SmallButton>
+        </div>
+      </div>
+      {menu && (
+        <ContextMenu
+          menu={menu}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: t("folders.connectAll"),
+              run: () => connectAll(node, "tabs"),
+              disabled: !count,
+            },
+            {
+              label: t("folders.connectAllSplit"),
+              run: () => connectAll(node, "split"),
+              disabled: count < 2,
+            },
+            null,
+            {
+              label: t("folders.newHostHere"),
+              run: () => useHosts.getState().edit({ group: node.path }),
+            },
+            { label: t("folders.newSubfolder"), run: () => newFolder(node.path) },
+            { label: t("folders.settings"), run: () => openFolderSettings(node) },
+            { label: t("folders.rename"), run: () => void renameFolder(node.path).catch(onError) },
+            null,
+            {
+              label: t("folders.delete"),
+              danger: true,
+              run: () => void deleteFolder(node.path, count).catch(onError),
+            },
+          ]}
+        />
+      )}
+      {!collapsed && <FolderBody node={node} depth={depth + 1} onError={onError} />}
+    </div>
+  );
+}
+
+/** Puts the dragged folder next to `target` (same parent), before or after it. */
+async function placeFolderBeside(target: string, after: boolean) {
+  const d = dragging;
+  dragging = null;
+  if (d?.kind !== "folder" || d.path === target) return;
+  const store = useHosts.getState();
+  const parent = target.slice(0, Math.max(0, target.lastIndexOf("/")));
+  const name = d.path.slice(d.path.lastIndexOf("/") + 1);
+  let path = d.path;
+  if (d.path.slice(0, Math.max(0, d.path.lastIndexOf("/"))) !== parent) {
+    path = parent ? `${parent}/${name}` : name;
+    await store.moveFolder(d.path, path);
+  }
+  const siblings = buildTree(useHosts.getState().folders, useHosts.getState().hosts);
+  const level = parent ? (findNode(siblings, parent)?.children ?? []) : siblings.children;
+  const order = arranged(
+    level.map((c) => c.path),
+    path,
+    target,
+    after,
+  );
+  await store.arrangeFolders(order);
+}
+
+function findNode(node: FolderNode, path: string): FolderNode | undefined {
+  if (node.path === path) return node;
+  for (const c of node.children) {
+    const hit = findNode(c, path);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function newFolder(parent: string) {
+  useHosts.setState({ editingFolder: { folder: null, parent } });
+}
+
+function openFolderSettings(node: FolderNode) {
+  useHosts.setState({
+    editingFolder: {
+      folder: node.folder ?? {
+        path: node.path,
+        color: null,
+        collapsed: false,
+        position: 0,
+        user: "",
+        port: null,
+        keyPath: null,
+        jumpHostId: null,
+        icon: null,
+      },
+      parent: node.path.slice(0, Math.max(0, node.path.lastIndexOf("/"))),
+    },
+  });
+}
+
+async function renameFolder(path: string) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const value = await useUi.getState().askText({
+    title: t("folders.renameTitle"),
+    initial: name,
+    confirmLabel: t("common.save"),
+  });
+  const next = value?.trim().replace(/\//g, "-");
+  if (!next || next === name) return;
+  const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  await useHosts.getState().moveFolder(path, parent ? `${parent}/${next}` : next);
+}
+
+async function deleteFolder(path: string, count: number) {
+  const ok = await useUi.getState().askConfirm({
+    title: t("folders.deleteTitle", { name: path.slice(path.lastIndexOf("/") + 1) }),
+    detail: count ? t("folders.deleteText", { n: count }) : undefined,
+    confirmLabel: t("common.delete"),
+  });
+  if (ok) await useHosts.getState().deleteFolder(path);
+}
+
+/** Opens every host of a folder: one tab each, or all in one tab as a grid of splits. */
+function connectAll(node: FolderNode, mode: "tabs" | "split") {
+  const hosts = allHosts(node);
+  if (mode === "tabs" || hosts.length < 2) {
+    hosts.forEach(connectHost);
+    return;
+  }
+  const ids = hosts.map(() => newId("pane"));
+  const panes = Object.fromEntries(
+    hosts.map((h, i) => [
+      ids[i],
+      {
+        ssh: {
+          target: { type: "host" as const, hostId: h.id },
+          label: hostLabel(h),
+          color: h.color,
+        },
+      },
+    ]),
+  );
+  useTabs
+    .getState()
+    .addTabs([{ root: gridOf(ids), activePane: ids[0], customTitle: node.name }], panes);
+}
+
+/** VNC through the host's SSH connection, to a port on the host itself. */
+async function openVncVia(host: Host) {
+  const value = await useUi.getState().askText({
+    title: t("vnc.viaHostPort", { host: hostLabel(host) }),
+    initial: "5900",
+    confirmLabel: t("common.connect"),
+  });
+  const port = Number(value?.trim());
+  if (!value || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  useTabs.getState().newVncTab({
+    target: { type: "tunnel", ssh: { type: "host", hostId: host.id }, host: "127.0.0.1", port },
+    label: `${hostLabel(host)} · VNC`,
+    color: host.color,
+  });
+}
+
+function HostRow({
+  host,
+  siblings,
+  showPath,
+  onError,
+}: {
+  host: Host;
+  siblings?: Host[];
+  showPath?: boolean;
+  onError: (e: unknown) => void;
+}) {
+  const t = useT();
+  const [drop, setDrop] = useState<"before" | "after" | null>(null);
+  const remove = async () => {
+    const ok = await useUi.getState().askConfirm({
+      title: t("hosts.deleteTitle", { name: hostLabel(host) }),
+      detail: t("hosts.deleteText"),
+      confirmLabel: t("common.delete"),
+    });
+    if (ok) await useHosts.getState().remove(host.id);
+  };
+
+  return (
+    <div
+      draggable={!showPath}
+      onDragStart={(e) => {
+        dragging = { kind: "host", id: host.id };
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", host.id);
+      }}
+      onDragOver={(e) => {
+        if (dragging?.kind !== "host" || !siblings) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        setDrop(e.clientY < r.top + r.height / 2 ? "before" : "after");
+      }}
+      onDragLeave={() => setDrop(null)}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const after = drop === "after";
+        setDrop(null);
+        void dropInto(host.group, host, after).catch(onError);
+      }}
+      onDoubleClick={() => connectHost(host)}
+      className={`group relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-2/70 ${
+        drop === "before"
+          ? "before:absolute before:inset-x-1 before:top-0 before:h-0.5 before:bg-accent"
+          : ""
+      } ${drop === "after" ? "after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-accent" : ""}`}
+      title={`${hostAddress(host)}
+${t("hosts.dblClick")}`}
+    >
+      <span
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+        style={{
+          background: `color-mix(in srgb, ${host.color ?? "var(--ui-accent)"} 18%, transparent)`,
+        }}
+      >
+        <KindIcon host={host} size={13} style={{ color: host.color ?? "var(--ui-accent)" }} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1 truncate text-fg">
+          {hostLabel(host)}
+          {(host.passwordSaved || host.passphraseSaved) && (
+            <KeyRound size={10} className="shrink-0 text-muted" />
+          )}
+        </div>
+        <div className="truncate text-[11px] text-muted">
+          {showPath && host.group ? `${host.group} · ` : ""}
+          {hostAddress(host)}
+        </div>
+      </div>
+      <div className="hidden items-center group-hover:flex">
+        <SmallButton title={t("common.connect")} onClick={() => connectHost(host)}>
+          <Play size={12} />
+        </SmallButton>
+        {host.kind !== "vnc" && (
+          <SmallButton title={t("vnc.viaHost")} onClick={() => void openVncVia(host)}>
+            <Monitor size={12} />
+          </SmallButton>
+        )}
+        <SmallButton title={t("hosts.edit")} onClick={() => useHosts.getState().edit(host)}>
+          <Pencil size={12} />
+        </SmallButton>
+        <SmallButton title={t("common.delete")} onClick={() => void remove()}>
+          <Trash2 size={12} />
+        </SmallButton>
+      </div>
+    </div>
+  );
+}
+
+/** The icon of a host's kind: server (SSH), folder (SFTP), monitor (VNC). */
+export function KindIcon({ host, ...props }: { host: Host } & LucideProps) {
+  const Icon =
+    host.kind === "vnc"
+      ? Monitor
+      : host.kind === "sftp"
+        ? FolderOpen
+        : host.kind === "postgres"
+          ? Database
+          : Server;
+  return <Icon {...props} />;
+}
+
+function EmptyState({ onImport }: { onImport: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+      <Server size={28} className="text-muted/60" />
+      <p className="text-xs text-muted">{t("hosts.empty")}</p>
+      <button
+        className="w-full rounded-md bg-accent px-3 py-1.5 font-medium text-bg hover:opacity-90"
+        onClick={() => useHosts.getState().edit({})}
+      >
+        {t("hosts.add")}
+      </button>
+      <button
+        className="w-full rounded-md border border-line px-3 py-1.5 text-fg hover:bg-surface-2"
+        onClick={onImport}
+      >
+        {t("hosts.import")}
+      </button>
+    </div>
+  );
+}
+
+function SmallButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...props}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="flex h-6 w-6 items-center justify-center rounded text-muted transition hover:bg-surface-2 hover:text-fg"
+    />
+  );
+}
