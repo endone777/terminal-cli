@@ -1,4 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowUp,
@@ -20,8 +21,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { currentLocale, formatError, useT } from "@/i18n";
+import { dropPoint } from "@/lib/dropPoint";
 import { formatBytes, formatRate } from "@/lib/format";
 import { inTauri, ipc, type RemoteEntry } from "@/lib/ipc";
+import { isWindows } from "@/lib/platform";
 import { terminals } from "@/lib/terminals";
 import { shellEscape } from "@/suggest/engine";
 import { isDirEntry, joinPath, parentPath, useFiles, type Transfer } from "@/stores/files";
@@ -108,15 +111,27 @@ function Browser({ sessionId, paneId }: { sessionId: string; paneId: string }) {
   // Files dropped from the system onto the panel are uploaded to the current folder.
   useEffect(() => {
     if (!inTauri) return;
+    // Screen pixels per page pixel, measured rather than taken from
+    // devicePixelRatio, which also counts the webview's zoom.
+    let ratio = devicePixelRatio;
+    const measure = () =>
+      void getCurrentWindow()
+        .innerSize()
+        .then((size) => {
+          if (window.innerWidth) ratio = size.width / window.innerWidth;
+        })
+        .catch(() => {});
+    measure();
+    // The whole sidebar takes drops: header, list and transfers alike.
     const inside = (x: number, y: number) => {
-      const r = rootRef.current?.getBoundingClientRect();
-      const px = x / devicePixelRatio;
-      const py = y / devicePixelRatio;
-      return !!r && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
+      const r = (rootRef.current?.closest("aside") ?? rootRef.current)?.getBoundingClientRect();
+      const p = dropPoint({ x, y }, isWindows, ratio);
+      return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
     };
     const un = getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
-      if (p.type === "over") setDropping(inside(p.position.x, p.position.y));
+      if (p.type === "enter") measure();
+      if (p.type === "enter" || p.type === "over") setDropping(inside(p.position.x, p.position.y));
       else if (p.type === "drop") {
         setDropping(false);
         const cur = files().folders[sessionId]?.path;
