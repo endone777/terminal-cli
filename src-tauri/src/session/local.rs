@@ -2,7 +2,9 @@
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -33,6 +35,9 @@ pub struct LocalPty {
     /// input fills the PTY buffer, and the write then blocks that thread
     /// only, not the caller (which holds the session list lock).
     input: mpsc::Sender<Vec<u8>>,
+    /// Cleared when the program exits or the session is dropped: a writer
+    /// waiting for room in a PTY nobody reads any more then gives up.
+    alive: Arc<AtomicBool>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -79,10 +84,26 @@ impl LocalPty {
         let killer = child.clone_killer();
         let pid = child.process_id();
 
+        // Unix: the PTY is non-blocking and both threads wait in poll(). A
+        // blocked write could not be stopped otherwise: on Linux it waits
+        // forever once the program is gone and nothing reads the other side.
+        #[cfg(unix)]
+        let fd = match pty.master.as_raw_fd() {
+            Some(fd) => {
+                set_nonblocking(fd)?;
+                Some(fd)
+            }
+            None => None,
+        };
+        #[cfg(not(unix))]
+        let fd: Option<i32> = None;
+
+        let alive = Arc::new(AtomicBool::new(true));
         let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        let writer_alive = alive.clone();
         thread::Builder::new()
             .name("pty-writer".into())
-            .spawn(move || write_loop(writer, input_rx))?;
+            .spawn(move || write_loop(writer, input_rx, fd, &writer_alive))?;
 
         let (tx, rx) = mpsc::channel::<Event>();
 
@@ -93,6 +114,10 @@ impl LocalPty {
                 let mut buf = vec![0u8; BATCH_BYTES];
                 loop {
                     match reader.read(&mut buf) {
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            wait_ready(fd, false);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             if data_tx.send(Event::Data(buf[..n].to_vec())).is_err() {
@@ -103,10 +128,12 @@ impl LocalPty {
                 }
             })?;
 
+        let wait_alive = alive.clone();
         thread::Builder::new()
             .name("pty-wait".into())
             .spawn(move || {
                 let code = child.wait().ok().map(|s| s.exit_code());
+                wait_alive.store(false, Ordering::Relaxed);
                 let _ = tx.send(Event::Exit(code));
             })?;
 
@@ -118,21 +145,76 @@ impl LocalPty {
             pid,
             master: pty.master,
             input,
+            alive,
             killer,
         })
     }
 }
 
+impl Drop for LocalPty {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Relaxed);
+    }
+}
+
+#[cfg(unix)]
+fn set_nonblocking(fd: i32) -> Result<()> {
+    // SAFETY: fcntl on a descriptor this PTY owns; no memory is involved.
+    let ok = unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().into())
+    }
+}
+
+/// Waits up to 200 ms for the PTY to become readable (or writable).
+fn wait_ready(fd: Option<i32>, write: bool) {
+    #[cfg(unix)]
+    if let Some(fd) = fd {
+        let mut p = libc::pollfd {
+            fd,
+            events: if write { libc::POLLOUT } else { libc::POLLIN },
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd for the duration of the call.
+        unsafe { libc::poll(&mut p, 1, 200) };
+        return;
+    }
+    let _ = (fd, write);
+    thread::sleep(Duration::from_millis(20));
+}
+
 /// Writes queued input in order until the session is dropped (the queue
-/// closes) or the PTY stops accepting it.
-fn write_loop(mut writer: impl Write, input: mpsc::Receiver<Vec<u8>>) {
+/// closes), the PTY stops accepting it, or the program is gone while the
+/// PTY is full.
+fn write_loop(
+    mut writer: impl Write,
+    input: mpsc::Receiver<Vec<u8>>,
+    fd: Option<i32>,
+    alive: &AtomicBool,
+) {
     for chunk in input {
-        if writer
-            .write_all(&chunk)
-            .and_then(|_| writer.flush())
-            .is_err()
-        {
-            break;
+        let mut rest = &chunk[..];
+        while !rest.is_empty() {
+            match writer.write(rest) {
+                Ok(0) => return,
+                Ok(n) => rest = &rest[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if !alive.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    wait_ready(fd, true);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+        if writer.flush().is_err() {
+            return;
         }
     }
 }
@@ -265,7 +347,7 @@ mod tests {
         }
         drop(tx);
         let mut out = Vec::new();
-        write_loop(&mut out, rx);
+        write_loop(&mut out, rx, None, &AtomicBool::new(true));
         let want: String = (0..100).map(|i| format!("{i},")).collect();
         assert_eq!(String::from_utf8(out).unwrap(), want);
     }
