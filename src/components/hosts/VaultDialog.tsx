@@ -6,10 +6,11 @@ import { ipc } from "@/lib/ipc";
 import { useHosts } from "@/stores/hosts";
 import { useUi } from "@/stores/ui";
 import { useVault, type VaultDialogMode } from "@/stores/vault";
+import { useEscape } from "@/lib/escape";
 
 const MIN_LENGTH = 8;
 const field =
-  "w-full rounded-md border border-line bg-bg px-3 py-2 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function VaultDialog() {
   const mode = useVault((s) => s.dialog);
@@ -28,13 +29,7 @@ function VaultForm({ mode }: { mode: VaultDialogMode }) {
   const close = (ok: boolean) => useVault.getState().closeDialog(ok);
 
   useEffect(() => first.current?.focus(), []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) close(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscape(() => !busy && close(false));
 
   const choosing = mode === "create" || mode === "change";
   const tooShort = choosing && password.length > 0 && password.length < MIN_LENGTH;
@@ -74,12 +69,26 @@ function VaultForm({ mode }: { mode: VaultDialogMode }) {
       confirmLabel: t("vault.reset"),
     });
     if (!ok) return;
-    await ipc.vaultReset();
-    await useHosts.getState().load();
-    // After a reset, offer to set a new master password right away.
-    await useVault.getState().refresh();
-    useVault.getState().closeDialog(false);
-    void useVault.getState().openDialog("create");
+    setBusy(true);
+    setError(null);
+    try {
+      await ipc.vaultReset();
+    } catch (err) {
+      setError(formatError(err));
+      setBusy(false);
+      return;
+    }
+    await useHosts
+      .getState()
+      .load()
+      .catch(() => {});
+    await useVault
+      .getState()
+      .refresh()
+      .catch(() => {});
+    // Offer a new master password right away, for the same request: whoever asked
+    // for the vault (a host being saved with a password) goes on once it exists.
+    useVault.getState().switchDialog("create");
   };
 
   const title = t(
@@ -96,16 +105,16 @@ function VaultForm({ mode }: { mode: VaultDialogMode }) {
     : t(mode === "create" ? "vault.create" : mode === "unlock" ? "prompt.unlock" : "vault.change");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[14vh]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[14vh]">
       <form
         onSubmit={submit}
-        className="animate-pop w-[min(440px,92vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop w-[min(440px,92vw)] dialog-card bg-surface p-5"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
             {mode === "unlock" ? <LockKeyhole size={18} /> : <KeyRound size={18} />}
           </div>
-          <h2 className="text-sm font-semibold text-fg">{title}</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
         </div>
         {text && <p className="mt-3 text-muted">{text}</p>}
 
@@ -152,7 +161,8 @@ function VaultForm({ mode }: { mode: VaultDialogMode }) {
           {mode === "unlock" && (
             <button
               type="button"
-              className="text-xs text-muted hover:text-fg hover:underline"
+              disabled={busy}
+              className="text-xs text-muted hover:text-fg hover:underline disabled:opacity-50"
               onClick={() => void forgot()}
             >
               {t("vault.forgot")}
@@ -162,7 +172,7 @@ function VaultForm({ mode }: { mode: VaultDialogMode }) {
           <button
             type="button"
             disabled={busy}
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={() => close(false)}
           >
             {t("common.cancel")}

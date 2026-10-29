@@ -49,33 +49,37 @@ export function TutorialCard() {
     .filter((a) => a && actionKeys(a).length)
     .map((a) => comboLabel(actionKeys(a!)[0]));
 
-  const btn = "rounded-md px-2.5 py-1 text-xs transition";
+  const btn = "rounded-lg px-3 py-1.5 text-xs transition";
   return (
     <div
-      className="animate-pop ui-chrome fixed right-4 bottom-9 z-30 w-[min(360px,calc(100vw-2rem))] rounded-xl border border-accent/40 bg-surface/97 p-4 shadow-2xl backdrop-blur"
+      className="animate-pop ui-chrome fixed right-4 bottom-10 z-30 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-surface p-4 pt-[18px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.55)]"
       onMouseDown={keep}
     >
-      <div className="mb-2 flex items-center gap-2 text-[11px] text-muted">
-        <GraduationCap size={14} className="text-accent" />
-        <span>
-          {t("tutorial.title")} · {step + 1}/{STEPS.length}
+      <div className="absolute inset-x-0 top-0 h-0.5 bg-line/60">
+        <div
+          className="h-full bg-accent transition-[width] duration-300"
+          style={{ width: `${((step + (passed ? 1 : 0)) / STEPS.length) * 100}%` }}
+        />
+      </div>
+      <div className="mb-2.5 flex items-center gap-2 text-[11px] text-muted">
+        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent/15 text-accent">
+          <GraduationCap size={14} />
         </span>
-        <div className="mx-1 h-1 flex-1 overflow-hidden rounded-full bg-bg">
-          <div
-            className="h-full bg-accent transition-[width]"
-            style={{ width: `${((step + (passed ? 1 : 0)) / STEPS.length) * 100}%` }}
-          />
-        </div>
+        <span className="font-medium">{t("tutorial.title")}</span>
+        <span className="tabular-nums">
+          {step + 1} / {STEPS.length}
+        </span>
+        <div className="flex-1" />
         <button
           title={t("common.close")}
-          className="rounded p-0.5 hover:bg-surface-2 hover:text-fg"
+          className="rounded-md p-1 transition hover:bg-surface-2 hover:text-fg"
           onClick={() => tut.close()}
         >
           <X size={13} />
         </button>
       </div>
       <div className="flex items-start gap-2">
-        <h3 className="flex-1 text-[14px] font-semibold text-fg">
+        <h3 className="flex-1 text-[15px] font-semibold tracking-tight text-fg">
           {t(`tutorial.${current.id}.title` as Key)}
         </h3>
         {passed && (
@@ -92,14 +96,14 @@ export function TutorialCard() {
           {keys.map((k) => (
             <kbd
               key={k}
-              className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-fg"
+              className="rounded-lg border border-line bg-bg px-1.5 py-0.5 text-[11px] text-fg shadow-[inset_0_-1px_0] shadow-line"
             >
               {k}
             </kbd>
           ))}
         </div>
       )}
-      <div className="mt-3 flex items-center gap-1.5">
+      <div className="mt-4 flex items-center gap-1.5">
         {step > 0 && !last && (
           <button className={`${btn} text-muted hover:text-fg`} onClick={() => tut.go(step - 1)}>
             {t("tutorial.back")}

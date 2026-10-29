@@ -12,6 +12,8 @@ interface VaultState {
   /** Makes sure secrets can be stored: asks to create or unlock the vault. */
   ensureUnlocked: () => Promise<boolean>;
   openDialog: (mode: VaultDialogMode) => Promise<boolean>;
+  /** Shows another mode for the same request: whoever waits keeps waiting. */
+  switchDialog: (mode: VaultDialogMode) => void;
   closeDialog: (ok: boolean) => void;
   lock: () => Promise<void>;
 }
@@ -40,6 +42,10 @@ export const useVault = create<VaultState>((set, get) => ({
     resolveDialog?.(false);
     set({ dialog: mode });
     return new Promise((resolve) => (resolveDialog = resolve));
+  },
+
+  switchDialog(mode) {
+    set({ dialog: mode });
   },
 
   closeDialog(ok) {

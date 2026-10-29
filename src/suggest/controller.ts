@@ -5,6 +5,7 @@ import type { ITheme, Terminal } from "@xterm/xterm";
 import { currentLocale } from "@/i18n";
 import type { Config } from "@/lib/config";
 import { ipc } from "@/lib/ipc";
+import { isMac } from "@/lib/platform";
 import { useSnippets } from "@/stores/snippets";
 import { useSuggest } from "@/stores/suggest";
 
@@ -115,8 +116,8 @@ export class SuggestController {
   }
 
   private recordHistory() {
-    const input = this.tracker.input();
-    const cmd = input?.text ?? "";
+    // The whole line, also after the cursor (Enter works anywhere in it).
+    const cmd = this.tracker.inputCells()?.text ?? "";
     // A leading space keeps a command out of history, as in bash/zsh.
     if (!cmd.trim() || cmd.startsWith(" ") || cmd.trimStart().startsWith("#")) return;
     // Commands carrying a token or password stay out of the history file.
@@ -229,6 +230,7 @@ export class SuggestController {
     useSuggest.getState().set(this.host.paneId, {
       items,
       ghost,
+      typed: text,
       selected: 0,
       // "#" searches always show the list; otherwise it stays passive until Tab.
       active: items.length > 0 && (activate || isHint || (prev?.active ?? false)),
@@ -241,7 +243,38 @@ export class SuggestController {
   handleKey(e: KeyboardEvent): boolean {
     const st = this.state;
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
-    if (e.ctrlKey && !e.altKey && e.code === "Space") {
+    const acceptKey = this.host.enabled() ? this.host.options().acceptKey : "none";
+    if (acceptKey === "capslock") {
+      if (e.key === "CapsLock") {
+        // Each press is a keydown, except on macOS where switching it off is a keyup.
+        if (e.type === "keydown" || isMac) this.pressAcceptKey();
+        return true;
+      }
+      // The lock state still flips with every press: undo it for letters, so
+      // Caps Lock only ever picks suggestions here.
+      if (
+        e.type === "keydown" &&
+        plain &&
+        !e.isComposing &&
+        // Already right (some layouts ignore Caps Lock).
+        e.key !== (e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()) &&
+        e.getModifierState("CapsLock") &&
+        [...e.key].length === 1 &&
+        e.key.toLowerCase() !== e.key.toUpperCase()
+      ) {
+        // Shift decides (macOS keeps capitals with Caps Lock + Shift, others invert).
+        this.host.send(e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase());
+        return true;
+      }
+    }
+    if (e.type !== "keydown") return false;
+    if (
+      e.ctrlKey &&
+      !e.altKey &&
+      e.code === "Space" &&
+      this.host.enabled() &&
+      this.host.term.buffer.active.type === "normal"
+    ) {
       void this.open();
       return true;
     }
@@ -259,7 +292,7 @@ export class SuggestController {
         useSuggest.getState().patch(this.host.paneId, { selected });
         return true;
       }
-      if ((e.key === "Enter" || e.key === "Tab") && plain) {
+      if ((e.key === "Enter" || (e.key === "Tab" && acceptKey === "tab")) && plain) {
         void this.accept(st.items[st.selected]);
         return true;
       }
@@ -268,15 +301,7 @@ export class SuggestController {
         return true;
       }
     }
-    if (
-      e.key === "Tab" &&
-      plain &&
-      !e.shiftKey &&
-      st.items.length &&
-      this.host.options().tabAccepts
-    ) {
-      if (st.items.length === 1) void this.accept(st.items[0]);
-      else useSuggest.getState().patch(this.host.paneId, { active: true });
+    if (e.key === "Tab" && plain && !e.shiftKey && acceptKey === "tab" && this.pressAcceptKey()) {
       return true;
     }
     if ((e.key === "ArrowRight" || e.key === "End") && plain && st.ghost) {
@@ -289,6 +314,28 @@ export class SuggestController {
       }
     }
     return false;
+  }
+
+  /**
+   * The accept key: picks the selected item of an open list, opens a passive
+   * one, takes a lone suggestion or the gray completion. False when there was
+   * nothing to pick.
+   */
+  private pressAcceptKey(): boolean {
+    const st = this.state;
+    if (!st) return false;
+    if (st.items.length === 1 || (st.active && st.items.length)) {
+      void this.accept(st.items[st.active ? st.selected : 0]);
+    } else if (st.items.length) {
+      useSuggest.getState().patch(this.host.paneId, { active: true });
+    } else if (st.ghost && this.tracker.input()?.atEnd) {
+      this.host.send(st.ghost);
+      this.correction = null;
+      this.clear();
+    } else {
+      return false;
+    }
+    return true;
   }
 
   async accept(s: Suggestion | undefined) {

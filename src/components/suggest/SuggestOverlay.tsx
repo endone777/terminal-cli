@@ -12,7 +12,7 @@ import {
 import { useLayoutEffect, useState } from "react";
 
 import { useT, type Key } from "@/i18n";
-import { maskSecrets } from "@/lib/secrets";
+import { maskSecrets, maskTail } from "@/lib/secrets";
 import { terminals } from "@/lib/terminals";
 import type { SuggestionKind } from "@/suggest/engine";
 import { useSettings } from "@/stores/settings";
@@ -110,7 +110,7 @@ export function SuggestOverlay({
             fontSize: appearance.fontSize,
           }}
         >
-          {maskSecrets(st.ghost)}
+          {maskTail(st.typed ?? "", st.ghost)}
           {st.correction && (
             <span className="ml-2 rounded bg-accent/15 px-1.5 py-px font-sans text-[11px] text-accent">
               {t(`suggest.correction.${st.correction}`)} · → {t("suggest.hint.accept")} · Esc

@@ -107,6 +107,21 @@ export const SECTIONS: Section[] = [
         when: (p) => !!p?.transparent,
       },
       { path: "appearance.animations", type: "bool", label: l("Animations", "Анимации") },
+      {
+        path: "appearance.gpu",
+        type: "select",
+        label: l("Hardware acceleration", "Аппаратное ускорение"),
+        hint: l(
+          "Off: less CPU and memory in virtual machines and without a GPU driver. Takes effect after a restart.",
+          "Выкл — меньше нагрузка на процессор и память в виртуальных машинах и без драйвера видеокарты. Применяется после перезапуска.",
+        ),
+        options: [
+          o("auto", "Auto (off without a GPU)", "Авто (выкл без видеокарты)"),
+          o("on", "On", "Вкл"),
+          o("off", "Off", "Выкл"),
+        ],
+        when: (p) => p?.os === "linux",
+      },
     ],
   },
   {
@@ -241,6 +256,22 @@ export const SECTIONS: Section[] = [
         path: "appearance.boldIsBright",
         type: "bool",
         label: l("Bold text in bright colors", "Жирный текст ярким цветом"),
+      },
+      {
+        path: "terminal.optionKey",
+        type: "select",
+        label: l("Option key", "Клавиша Option"),
+        hint: l(
+          "Meta sends Esc+key (Option+B / Option+F move by words in the shell). Auto types characters the layout puts on Option (@ [ { | ~ on German, French…) and uses Meta for the rest.",
+          "Meta отправляет Esc+клавишу (Option+B / Option+F — переход по словам в shell). «Авто» вводит символы, которые раскладка даёт с Option (@ [ { | ~ в немецкой, французской…), а для остальных клавиш работает как Meta.",
+        ),
+        options: [
+          o("auto", "Auto", "Авто"),
+          o("meta", "Meta (Esc+key)", "Meta (Esc+клавиша)"),
+          o("chars", "Types characters", "Ввод символов"),
+          o("left", "Left Meta, right types characters", "Левый — Meta, правый — символы"),
+        ],
+        when: (p) => p?.os === "macos",
       },
       {
         path: "terminal.wordSeparators",
@@ -478,18 +509,23 @@ export const SECTIONS: Section[] = [
         type: "bool",
         label: l("Show the list automatically", "Показывать список автоматически"),
         hint: l(
-          "Off: the list opens with Tab or Ctrl+Space.",
-          "Выкл — список открывается по Tab или Ctrl+Space.",
+          "Off: the list opens with the suggestion key or Ctrl+Space.",
+          "Выкл — список открывается клавишей выбора подсказки или Ctrl+Space.",
         ),
       },
       {
-        path: "suggest.tabAccepts",
-        type: "bool",
-        label: l("Tab picks a suggestion", "Tab выбирает подсказку"),
+        path: "suggest.acceptKey",
+        type: "select",
+        label: l("Key that picks a suggestion", "Клавиша выбора подсказки"),
         hint: l(
-          "Off: Tab goes to the shell's own completion.",
-          "Выкл — Tab уходит в автодополнение оболочки.",
+          "Caps Lock: Tab goes to the shell's own completion, and Caps Lock no longer types capitals in the terminal (Shift still does). Enter and → also accept.",
+          "Caps Lock — Tab уходит в автодополнение оболочки, а Caps Lock больше не включает заглавные в терминале (Shift работает). Enter и → тоже принимают.",
         ),
+        options: [
+          o("capslock", "Caps Lock", "Caps Lock"),
+          o("tab", "Tab", "Tab"),
+          o("none", "None (Enter and → only)", "Нет (только Enter и →)"),
+        ],
       },
       {
         path: "suggest.maxItems",
@@ -572,6 +608,7 @@ export const SECTIONS: Section[] = [
         options: [
           o("rename", "Keep both (name (1))", "Оставить оба (имя (1))"),
           o("overwrite", "Overwrite", "Перезаписать"),
+          o("skip", "Skip", "Пропустить"),
         ],
       },
     ],

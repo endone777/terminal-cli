@@ -8,11 +8,13 @@ import { writeClipboard } from "@/lib/clipboard";
 import { maskSecrets } from "@/lib/secrets";
 import { terminals } from "@/lib/terminals";
 import { useBlockFilter } from "@/stores/blocks";
+import { useSettings } from "@/stores/settings";
 
 const MAX_SHOWN = 3000;
 
 export function BlockFilter({ paneId, blockId }: { paneId: string; blockId: number }) {
   const t = useT();
+  const hide = useSettings((s) => s.config.terminal.hideSecrets);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [caseSensitive, setCase] = useState(false);
@@ -135,7 +137,11 @@ export function BlockFilter({ paneId, blockId }: { paneId: string; blockId: numb
               {l.n}
             </span>
             <span className="whitespace-pre-wrap break-all text-fg">
-              {invert ? l.text : highlight(l.text, matcher)}
+              {invert
+                ? hide
+                  ? maskSecrets(l.text)
+                  : l.text
+                : highlight(hide ? maskSecrets(l.text) : l.text, matcher)}
             </span>
           </div>
         ))}

@@ -68,6 +68,19 @@ export class ShellTracker {
   context: Record<string, string> = {};
   private contextListeners = new Set<() => void>();
 
+  /**
+   * A new shell in the same pane (restart, SSH reconnect): it has to report
+   * OSC 133 again, or the remote hooks are never re-sent and input is lost.
+   */
+  resetSession() {
+    this.integrated = false;
+    this.state = "unknown";
+    this.promptEnd = null;
+    this.promptStart = null;
+    this.running = null;
+    this.shellNames = null;
+  }
+
   onContext(fn: () => void): () => void {
     this.contextListeners.add(fn);
     return () => this.contextListeners.delete(fn);

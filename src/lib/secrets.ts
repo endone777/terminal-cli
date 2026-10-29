@@ -56,6 +56,24 @@ export function maskSecrets(line: string): string {
   return out + line.slice(at);
 }
 
+/**
+ * `tail` as shown after `head` (ghost text after the typed input): the
+ * patterns need the name before the value ("PASSWORD=", "Bearer "), which
+ * sits in `head`, so the tail alone never matched.
+ */
+export function maskTail(head: string, tail: string): string {
+  const full = head + tail;
+  let out = "";
+  let at = head.length;
+  for (const m of findSecrets(full)) {
+    if (m.end <= head.length) continue;
+    const start = Math.max(m.start, head.length);
+    out += full.slice(at, start) + "••••";
+    at = m.end;
+  }
+  return out + full.slice(at);
+}
+
 export const hasSecret = (line: string) => findSecrets(line).length > 0;
 
 export function findSecrets(line: string): SecretMatch[] {

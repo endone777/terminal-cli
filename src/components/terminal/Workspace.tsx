@@ -7,7 +7,7 @@ export function Workspace() {
   const tab = useTabs(activeTabOf);
   if (!tab) return null;
   return (
-    <div className="absolute inset-0 bg-term">
+    <div className="absolute inset-0">
       <PaneTree key={tab.id} tabId={tab.id} node={tab.root} multi={tab.root.kind === "split"} />
     </div>
   );

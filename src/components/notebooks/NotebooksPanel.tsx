@@ -87,7 +87,7 @@ function NotebookList() {
         </IconBtn>
       </Header>
       <div className="px-2 pb-2">
-        <div className="flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-bg px-2">
           <Search size={13} className="text-muted" />
           <input
             value={query}
@@ -220,7 +220,7 @@ function Notebook() {
               }
             }}
             spellCheck={false}
-            className="min-h-0 flex-1 resize-none rounded-md border border-line bg-bg p-2.5 font-mono text-[12px] leading-relaxed text-fg outline-none focus:border-accent"
+            className="min-h-0 flex-1 resize-none rounded-lg border border-line bg-bg p-2.5 font-mono text-[12px] leading-relaxed text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
           />
           <div className="flex items-center gap-2">
             <span className="flex-1 text-[11px] text-muted">{t("notebooks.editHint")}</span>
@@ -347,7 +347,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const runnable = isShellBlock(lang) && code.trim() !== "";
   const command = commandOf({ lang, v: code });
   return (
-    <div className="group my-2 overflow-hidden rounded-md border border-line bg-bg">
+    <div className="group my-2 overflow-hidden rounded-lg border border-line bg-bg">
       <div className="flex items-center gap-0.5 border-b border-line/60 px-2 py-0.5">
         <span className="flex-1 font-mono text-[10.5px] text-muted">{lang || "sh"}</span>
         <IconBtn

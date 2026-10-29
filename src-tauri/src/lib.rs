@@ -26,6 +26,9 @@ use vault::Vault;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    platform::tune_webkit(&config::load().appearance.gpu);
+
     let hosts = HostStore::open(&config::config_dir().join("orbit.db"))
         .or_else(|e| {
             log::error!("cannot open host database: {e}; using an in-memory store");
@@ -41,7 +44,10 @@ pub fn run() {
         .or_else(|_| SnippetStore::in_memory())
         .expect("snippet store");
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_menu);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -165,4 +171,58 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// The default macOS menu without "Close Window": its ⌘W would close the whole
+/// window with every session, where the app closes the current tab instead.
+#[cfg(target_os = "macos")]
+fn mac_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem as P, Submenu};
+    let name = app.package_info().name.clone();
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                &name,
+                true,
+                &[
+                    &P::about(app, None, Some(AboutMetadata::default()))?,
+                    &P::separator(app)?,
+                    &P::services(app, None)?,
+                    &P::separator(app)?,
+                    &P::hide(app, None)?,
+                    &P::hide_others(app, None)?,
+                    &P::show_all(app, None)?,
+                    &P::separator(app)?,
+                    &P::quit(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &P::undo(app, None)?,
+                    &P::redo(app, None)?,
+                    &P::separator(app)?,
+                    &P::cut(app, None)?,
+                    &P::copy(app, None)?,
+                    &P::paste(app, None)?,
+                    &P::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &[
+                    &P::minimize(app, None)?,
+                    &P::maximize(app, None)?,
+                    &P::separator(app)?,
+                    &P::fullscreen(app, None)?,
+                ],
+            )?,
+        ],
+    )
 }

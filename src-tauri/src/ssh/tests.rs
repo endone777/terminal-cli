@@ -139,6 +139,37 @@ async fn changed_host_key_is_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn changed_host_key_can_be_replaced() {
+    let srv = ts::start(1, None).await;
+    let dir = ts::temp_dir();
+    let kh = dir.join("known_hosts");
+    let other = key_from_seed(99);
+    russh::keys::known_hosts::learn_known_hosts_path(
+        "127.0.0.1",
+        srv.port,
+        other.public_key(),
+        &kh,
+    )
+    .unwrap();
+
+    let (p, log) = prompter(|r| match r {
+        PromptRequest::HostKeyChanged { .. } => Some("replace".into()),
+        _ => Some(ts::PASSWORD.into()),
+    });
+    connect(&target(srv.port, ts::USER, password_only(), kh.clone()), p)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&log), ["hostkey-changed", "password"]);
+
+    // The next connection, as another user too, trusts the new key silently.
+    let (p, log) = prompter(|_| Some(ts::PASSWORD.into()));
+    connect(&target(srv.port, ts::USER, password_only(), kh), p)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&log), ["password"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn key_file_auth() {
     let client_key = key_from_seed(5);
     let srv = ts::start(1, Some(client_key.public_key().clone())).await;
@@ -312,7 +343,8 @@ async fn agent_auth() {
     use std::process::{Command, Stdio};
     let dir = ts::temp_dir();
     let key_path = dir.join("id_agent");
-    let sock = dir.join("agent.sock");
+    // Unix socket paths are capped at ~104 bytes, and macOS's temp dir is long.
+    let sock = std::path::PathBuf::from(format!("/tmp/orbit-agent-{}.sock", std::process::id()));
     let keygen = Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-f"])
         .arg(&key_path)
@@ -357,6 +389,7 @@ async fn agent_auth() {
     };
     let res = connect(&target(srv.port, ts::USER, creds, dir.join("kh")), p).await;
     let _ = agent.kill();
+    let _ = std::fs::remove_file(&sock);
     res.unwrap();
     assert_eq!(kinds(&log), ["hostkey-unknown"]);
 }

@@ -56,7 +56,12 @@ pub enum SshSpawnTarget {
     #[serde(rename_all = "camelCase")]
     Host { host_id: String },
     #[serde(rename_all = "camelCase")]
-    Quick { destination: String },
+    Quick {
+        destination: String,
+        /// From "user:password@host"; used for this login only.
+        #[serde(default)]
+        password: Option<String>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,11 +104,18 @@ pub(crate) async fn resolve_target(
             }
             (hosts.target(&host_id, vault)?, Some(host_id))
         }
-        SshSpawnTarget::Quick { destination } => {
+        SshSpawnTarget::Quick {
+            destination,
+            password,
+        } => {
             let entries = config::default_path()
                 .map(|p| config::load(&p))
                 .unwrap_or_default();
-            (quick_target(&destination, &entries)?, None)
+            let mut t = quick_target(&destination, &entries)?;
+            if password.is_some() {
+                t.creds.password = password;
+            }
+            (t, None)
         }
     })
 }
@@ -117,7 +129,8 @@ async fn open_shell(
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<SessionEvent>,
 ) -> Result<String> {
-    let id = uuid::Uuid::new_v4().to_string();
+    // Reserved first: the shell may exit before `insert` below.
+    let id = manager.reserve();
     let mgr = manager.inner().clone();
     let hub = sftp_hub.inner().clone();
     let exit_id = id.clone();
@@ -134,13 +147,15 @@ async fn open_shell(
                 let _ = latency_events.send(SessionEvent::Latency { ms });
             }),
             on_exit: Box::new(move |code, reason| {
-                mgr.remove(&exit_id);
+                mgr.finish(&exit_id);
                 super::sftp::session_closed(&hub, &exit_id);
                 let _ = on_event.send(SessionEvent::Exit { code, reason });
             }),
         },
     )
-    .await?;
+    .await
+    .inspect_err(|_| manager.cancel(&id))?;
+    // False if it already exited; the exit event has been sent either way.
     manager.insert(id.clone(), Box::new(shell));
     Ok(id)
 }

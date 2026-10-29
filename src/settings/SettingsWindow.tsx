@@ -1,4 +1,23 @@
-import { RotateCcw, Search, X } from "lucide-react";
+import {
+  Activity,
+  ArrowLeftRight,
+  Database,
+  FileCode2,
+  Keyboard,
+  Layers,
+  MousePointer2,
+  Paintbrush,
+  PanelTop,
+  RotateCcw,
+  Search,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  SquareTerminal,
+  TextCursor,
+  Type,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useLocale, useT } from "@/i18n";
@@ -11,6 +30,25 @@ import { EnvironmentsPage } from "./EnvironmentsPage";
 import { SqlTemplatesPage } from "./SqlTemplatesPage";
 import { KeysPage } from "./KeysPage";
 import { SECTIONS, type Field, type SectionId } from "./schema";
+import { useEscape } from "@/lib/escape";
+
+const SECTION_ICONS: Record<SectionId, typeof Search> = {
+  appearance: Paintbrush,
+  font: Type,
+  cursor: TextCursor,
+  terminal: SquareTerminal,
+  mouse: MousePointer2,
+  tabs: PanelTop,
+  suggest: Sparkles,
+  ssh: Server,
+  monitor: Activity,
+  security: ShieldCheck,
+  environments: Layers,
+  databases: Database,
+  sqlTemplates: FileCode2,
+  keys: Keyboard,
+  backup: ArrowLeftRight,
+};
 
 export function SettingsWindow() {
   const open = useUi((s) => s.settingsSection);
@@ -29,11 +67,7 @@ function Window({ initial }: { initial: SectionId }) {
   const close = () => useUi.getState().openSettings(null);
 
   useEffect(() => searchRef.current?.focus(), []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscape(close);
 
   const visible = (f: Field) => !f.when || f.when(platform);
   const q = query.trim().toLowerCase();
@@ -57,15 +91,15 @@ function Window({ initial }: { initial: SectionId }) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40"
+      className="fixed inset-0 z-40 flex items-center justify-center dialog-backdrop"
       onMouseDown={close}
     >
       <div
-        className="animate-pop flex h-[min(720px,88vh)] w-[min(980px,95vw)] overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+        className="animate-pop flex h-[min(720px,88vh)] w-[min(980px,95vw)] overflow-hidden dialog-card bg-surface"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <nav className="flex w-56 shrink-0 flex-col gap-0.5 border-r border-line bg-bg/40 p-2">
-          <div className="mb-2 flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+        <nav className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-bg/50 p-3">
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 transition focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/20">
             <Search size={13} className="text-muted" />
             <input
               ref={searchRef}
@@ -75,39 +109,50 @@ function Window({ initial }: { initial: SectionId }) {
               className="w-full bg-transparent py-1.5 text-fg outline-none placeholder:text-muted"
             />
           </div>
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => {
-                setSection(s.id);
-                setQuery("");
-              }}
-              className={`rounded-md px-3 py-1.5 text-left text-[13px] ${!q && s.id === section ? "bg-accent/15 text-fg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
-            >
-              {s.title[locale]}
-            </button>
-          ))}
+          {SECTIONS.map((s) => {
+            const Icon = SECTION_ICONS[s.id];
+            const on = !q && s.id === section;
+            return (
+              <button
+                key={s.id}
+                onClick={() => {
+                  setSection(s.id);
+                  setQuery("");
+                }}
+                className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors ${on ? "bg-accent/15 text-fg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
+              >
+                <span
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${on ? "bg-accent text-bg" : "bg-surface-2 text-muted"}`}
+                >
+                  <Icon size={13} />
+                </span>
+                {s.title[locale]}
+              </button>
+            );
+          })}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-12 shrink-0 items-center border-b border-line px-5">
-            <h2 className="text-sm font-semibold text-fg">
+          <div className="flex h-14 shrink-0 items-center px-6">
+            <h2 className="text-[18px] font-semibold tracking-tight text-fg">
               {q ? t("settings.results") : current.title[locale]}
             </h2>
             <div className="flex-1" />
             <button
-              className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+              className="rounded-lg p-1.5 text-muted transition hover:bg-surface-2 hover:text-fg"
               onClick={close}
               title={t("common.close")}
             >
               <X size={16} />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
             {results ? (
               results.length ? (
-                results.map(({ section: s, field }) => (
-                  <FieldRow key={field.path} field={field} context={s.title[locale]} />
-                ))
+                <FieldGroup>
+                  {results.map(({ section: s, field }) => (
+                    <FieldRow key={field.path} field={field} context={s.title[locale]} />
+                  ))}
+                </FieldGroup>
               ) : (
                 <p className="py-10 text-center text-muted">{t("settings.noResults")}</p>
               )
@@ -122,14 +167,25 @@ function Window({ initial }: { initial: SectionId }) {
             ) : (
               <>
                 {section === "font" && <FontPreview />}
-                {current.fields.filter(visible).map((f) => (
-                  <FieldRow key={f.path} field={f} />
-                ))}
+                <FieldGroup>
+                  {current.fields.filter(visible).map((f) => (
+                    <FieldRow key={f.path} field={f} />
+                  ))}
+                </FieldGroup>
               </>
             )}
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Settings rows as one rounded list, like system preferences. */
+function FieldGroup({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="divide-y divide-line/60 overflow-hidden rounded-xl border border-line bg-bg/40">
+      {children}
     </div>
   );
 }
@@ -143,7 +199,7 @@ function FieldRow({ field, context }: { field: Field; context?: string }) {
   const changed = JSON.stringify(value) !== JSON.stringify(def);
 
   return (
-    <div className="flex items-center gap-4 border-b border-line/50 py-3 last:border-b-0">
+    <div className="flex items-center gap-4 px-4 py-3">
       <div className="min-w-0 flex-1">
         <div className="text-[13px] text-fg">
           {field.label[locale]}
@@ -153,7 +209,7 @@ function FieldRow({ field, context }: { field: Field; context?: string }) {
       </div>
       <Control field={field} value={value} onChange={set} />
       <button
-        className={`rounded p-1 text-muted hover:bg-surface-2 hover:text-fg ${changed ? "" : "invisible"}`}
+        className={`rounded-md p-1 text-muted transition hover:bg-surface-2 hover:text-fg ${changed ? "" : "invisible"}`}
         title={t("settings.reset")}
         onClick={() => set(def)}
       >
@@ -164,7 +220,7 @@ function FieldRow({ field, context }: { field: Field; context?: string }) {
 }
 
 const inputCls =
-  "rounded-md border border-line bg-bg px-2 py-1.5 text-[13px] text-fg outline-none focus:border-accent";
+  "rounded-lg border border-line bg-bg px-2 py-1.5 text-[13px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 function Control({
   field,
@@ -297,7 +353,7 @@ function FontPreview() {
   ];
   return (
     <div
-      className="mb-3 overflow-hidden rounded-lg border border-line p-3"
+      className="mb-4 overflow-hidden rounded-xl border border-line p-4"
       style={{
         background: theme.terminal.background,
         color: theme.terminal.foreground,

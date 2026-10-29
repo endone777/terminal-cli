@@ -7,7 +7,7 @@ use russh::ChannelMsg;
 use tokio::sync::oneshot;
 
 use crate::error::{Error, Result};
-use crate::ssh::client::Connection;
+use crate::ssh::client::{ClosingChannel, Connection};
 
 /// Exit code of the wrapper when sudo refused the password.
 pub const SUDO_FAILED: u32 = 97;
@@ -39,7 +39,8 @@ pub async fn run(
     on: impl Fn(RunEvent),
 ) -> Result<Option<u32>> {
     let other = |e: russh::Error| Error::Other(e.to_string());
-    let mut ch = conn.handle.channel_open_session().await.map_err(other)?;
+    // Closed when dropped, also if the caller's task is aborted mid-run.
+    let mut ch = ClosingChannel::open(conn).await?;
     let command = if as_root {
         format!("sh -c '{}'", AS_ROOT.replace('\'', r"'\''"))
     } else {

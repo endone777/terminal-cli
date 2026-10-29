@@ -1,12 +1,14 @@
 //! Uploads and downloads of files and directory trees, with progress and cancel.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::FileAttributes;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::client::{join, sftp_err};
 use crate::error::{Error, Result};
@@ -31,10 +33,56 @@ pub enum TransferEvent {
     },
 }
 
+/// What to do when a transferred file's destination already exists
+/// (config `sftp.conflict`). Applies to every file of a folder transfer too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Conflict {
+    /// Save under a free numbered name: "name (1).txt".
+    #[default]
+    Rename,
+    /// Replace the existing file.
+    Overwrite,
+    /// Leave the existing file alone and move on.
+    Skip,
+}
+
+impl Conflict {
+    /// Unknown values fall back to the safe default, renaming.
+    pub fn from_config(value: &str) -> Self {
+        match value {
+            "overwrite" => Self::Overwrite,
+            "skip" => Self::Skip,
+            _ => Self::Rename,
+        }
+    }
+
+    fn resolve(self, exists: bool) -> Resolution {
+        match (exists, self) {
+            (false, _) => Resolution::Write,
+            (true, Self::Rename) => Resolution::Rename,
+            (true, Self::Overwrite) => Resolution::Replace,
+            (true, Self::Skip) => Resolution::Skip,
+        }
+    }
+}
+
+/// The outcome of [`Conflict::resolve`] for one file.
+#[derive(Debug, PartialEq, Eq)]
+enum Resolution {
+    /// Nothing there yet: write to the path as is.
+    Write,
+    /// Replace the existing file.
+    Replace,
+    /// Write under a free numbered name instead.
+    Rename,
+    /// Do not transfer this file.
+    Skip,
+}
+
 pub struct Progress<'a> {
     pub cancel: &'a AtomicBool,
-    /// Replace existing files instead of saving under a new name ("name (1)").
-    pub overwrite: bool,
+    /// What to do with files that already exist at the destination.
+    pub conflict: Conflict,
     pub emit: &'a (dyn Fn(TransferEvent) + Send + Sync),
     done: u64,
     total: u64,
@@ -45,7 +93,7 @@ impl<'a> Progress<'a> {
     pub fn new(cancel: &'a AtomicBool, emit: &'a (dyn Fn(TransferEvent) + Send + Sync)) -> Self {
         Self {
             cancel,
-            overwrite: false,
+            conflict: Conflict::Rename,
             emit,
             done: 0,
             total: 0,
@@ -81,7 +129,10 @@ async fn remote_tree(sftp: &SftpSession, root: &str) -> Result<Vec<(String, Stri
     while let Some((dir, rel)) = stack.pop() {
         for e in sftp.read_dir(dir.clone()).await.map_err(sftp_err)? {
             let name = e.file_name();
-            if name == "." || name == ".." {
+            // Names come from the server: one that is a path ("../x", "/etc/x",
+            // "a\\b") would put the download outside its folder.
+            if !safe_name(&name) {
+                log::warn!("skipping unsafe remote name {name:?} in {dir}");
                 continue;
             }
             let p = join(&dir, &name);
@@ -102,6 +153,100 @@ async fn remote_tree(sftp: &SftpSession, root: &str) -> Result<Vec<(String, Stri
     Ok(out)
 }
 
+/// A single plain file name: not empty, not "." or "..", no separators.
+pub fn safe_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// Name a file is written under until it is complete: hidden, in the same
+/// folder as the target (so the final rename stays on one filesystem), and
+/// unique per transfer via `tag`.
+fn part_name(name: &str, tag: &str) -> String {
+    format!(".{name}.orbit-part-{tag}")
+}
+
+fn part_tag() -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    id[..8].to_string()
+}
+
+/// "name.txt", 1 → "name (1).txt". A leading dot is not an extension:
+/// ".bashrc" → ".bashrc (1)".
+fn numbered(name: &str, i: u32) -> String {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => format!("{} ({i}){}", &name[..dot], &name[dot..]),
+        _ => format!("{name} ({i})"),
+    }
+}
+
+/// Splits a remote path into its folder and file name.
+fn split_remote(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some(("", name)) => ("/", name),
+        Some((dir, name)) => (dir, name),
+        None => (".", path),
+    }
+}
+
+/// Copies `src` to `dst`, reporting progress under `label`; stops on cancel.
+async fn copy<R, W>(src: &mut R, dst: &mut W, label: &str, p: &mut Progress<'_>) -> Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        dst.write_all(&buf[..n]).await?;
+        p.add(n as u64, label, false)?;
+    }
+}
+
+/// Where a downloaded file goes under the conflict policy; None to skip it.
+fn local_target(path: PathBuf, policy: Conflict) -> Option<PathBuf> {
+    match policy.resolve(path.exists()) {
+        Resolution::Write | Resolution::Replace => Some(path),
+        Resolution::Rename => Some(unique(path)),
+        Resolution::Skip => None,
+    }
+}
+
+/// Downloads one file through a temporary name next to `target`, so an
+/// interrupted transfer never leaves a partial file under the real name
+/// (nor replaces a good one); the partial file is removed on failure or cancel.
+async fn download_file(
+    sftp: &SftpSession,
+    remote: &str,
+    target: &Path,
+    p: &mut Progress<'_>,
+) -> Result<()> {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".into());
+    let part = target.with_file_name(part_name(&name, &part_tag()));
+    let r = async {
+        let mut src = sftp.open(remote).await.map_err(sftp_err)?;
+        let mut dst = tokio::fs::File::create(&part).await?;
+        copy(&mut src, &mut dst, remote, p).await?;
+        dst.flush().await?;
+        Ok(())
+    }
+    .await;
+    // Both files are closed here (Windows cannot rename an open file).
+    let r = match r {
+        Ok(()) => tokio::fs::rename(&part, target).await.map_err(Error::from),
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    r
+}
+
 /// Downloads a remote file or directory into `local_dir`; returns the local path.
 pub async fn download(
     sftp: &SftpSession,
@@ -115,10 +260,11 @@ pub async fn download(
         .next()
         .unwrap_or("download")
         .to_string();
-    let target = if p.overwrite {
-        local_dir.join(&name)
-    } else {
-        unique(local_dir.join(&name))
+    // Under "rename" the whole item (a folder too) gets a free name; otherwise
+    // an existing folder is merged into and the policy applies per file.
+    let target = match p.conflict {
+        Conflict::Rename => unique(local_dir.join(&name)),
+        _ => local_dir.join(&name),
     };
     let tree = remote_tree(sftp, remote).await?;
     // Totals accumulate, so one Progress can span several items of a batch.
@@ -131,26 +277,14 @@ pub async fn download(
         };
         match size {
             None => tokio::fs::create_dir_all(&lpath).await?,
-            Some(_) => {
+            Some(size) => {
                 if let Some(dir) = lpath.parent() {
                     tokio::fs::create_dir_all(dir).await?;
                 }
-                let mut src = sftp.open(rpath.clone()).await.map_err(sftp_err)?;
-                let mut dst = tokio::fs::File::create(&lpath).await?;
-                let mut buf = vec![0u8; CHUNK];
-                loop {
-                    let n = src.read(&mut buf).await?;
-                    if n == 0 {
-                        break;
-                    }
-                    dst.write_all(&buf[..n]).await?;
-                    if let Err(e) = p.add(n as u64, rpath, false) {
-                        drop(dst);
-                        let _ = tokio::fs::remove_file(&lpath).await;
-                        return Err(e);
-                    }
+                match local_target(lpath, p.conflict) {
+                    Some(dest) => download_file(sftp, rpath, &dest, p).await?,
+                    None => p.add(*size, rpath, false)?,
                 }
-                dst.flush().await?;
             }
         }
     }
@@ -158,7 +292,94 @@ pub async fn download(
     Ok(target)
 }
 
+/// Replaces a remote file's content. `SftpSession::write` opens without
+/// TRUNCATE, so a shorter save left the old file's tail behind.
+pub async fn overwrite(sftp: &SftpSession, path: &str, data: &[u8]) -> Result<()> {
+    let mut f = sftp.create(path).await.map_err(sftp_err)?;
+    f.write_all(data).await?;
+    f.shutdown().await?;
+    Ok(())
+}
+
+/// Where an uploaded file named `name` goes in `dir` under the conflict
+/// policy, and whether it replaces an existing file; None to skip it.
+/// `fresh`: the folder was just created by this transfer, so nothing clashes.
+async fn remote_target(
+    sftp: &SftpSession,
+    dir: &str,
+    name: &str,
+    policy: Conflict,
+    fresh: bool,
+) -> Option<(String, bool)> {
+    let path = join(dir, name);
+    let exists = !fresh && sftp.try_exists(path.clone()).await.unwrap_or(false);
+    match policy.resolve(exists) {
+        Resolution::Write => Some((path, false)),
+        Resolution::Replace => Some((path, true)),
+        Resolution::Rename => Some((unique_remote(sftp, dir, name).await, false)),
+        Resolution::Skip => None,
+    }
+}
+
+/// Moves a finished upload onto its target. Plain SFTP rename refuses an
+/// existing target on many servers (OpenSSH among them) and russh-sftp has
+/// no posix-rename, so when replacing, the old file is removed and the
+/// rename retried. The replaced file's permission bits are kept.
+async fn commit_remote(sftp: &SftpSession, part: &str, target: &str, replace: bool) -> Result<()> {
+    if replace {
+        if let Some(mode) = sftp.metadata(target).await.ok().and_then(|m| m.permissions) {
+            let attrs = FileAttributes {
+                permissions: Some(mode & 0o7777),
+                ..FileAttributes::empty()
+            };
+            let _ = sftp.set_metadata(part, attrs).await;
+        }
+    }
+    match sftp.rename(part, target).await {
+        Ok(()) => Ok(()),
+        Err(_) if replace && sftp.try_exists(target).await.unwrap_or(false) => {
+            sftp.remove_file(target).await.map_err(sftp_err)?;
+            sftp.rename(part, target).await.map_err(sftp_err)
+        }
+        Err(e) => Err(sftp_err(e)),
+    }
+}
+
+/// Uploads one file through a temporary name next to `target`, so an
+/// interrupted transfer never truncates or replaces the existing file; the
+/// partial file is removed on failure or cancel.
+async fn upload_file(
+    sftp: &SftpSession,
+    local: &Path,
+    target: &str,
+    replace: bool,
+    p: &mut Progress<'_>,
+) -> Result<()> {
+    let (dir, name) = split_remote(target);
+    let part = join(dir, &part_name(name, &part_tag()));
+    let r = async {
+        let mut src = tokio::fs::File::open(local).await?;
+        let mut dst = sftp.create(part.clone()).await.map_err(sftp_err)?;
+        copy(&mut src, &mut dst, target, p).await?;
+        dst.shutdown().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(e) = r {
+        let _ = sftp.remove_file(part).await;
+        return Err(e);
+    }
+    let r = commit_remote(sftp, &part, target, replace).await;
+    // The old file was removed but the rename still failed: the finished
+    // upload under its temporary name is then the only copy, so it stays.
+    if r.is_err() && sftp.try_exists(target).await.unwrap_or(true) {
+        let _ = sftp.remove_file(part).await;
+    }
+    r
+}
+
 /// Uploads a local file or directory into `remote_dir`; returns the remote path.
+/// An existing folder is merged into, with the conflict policy applied per file.
 pub async fn upload(
     sftp: &SftpSession,
     local: &Path,
@@ -169,62 +390,73 @@ pub async fn upload(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| Error::Other("bad path".into()))?;
-    let mut target = join(remote_dir, &name);
-    if !p.overwrite && !local.is_dir() {
-        target = unique_remote(sftp, remote_dir, &name).await;
+    let policy = p.conflict;
+    if !local.is_dir() {
+        let size = std::fs::metadata(local)?.len();
+        p.total += size;
+        let target = match remote_target(sftp, remote_dir, &name, policy, false).await {
+            Some((target, replace)) => {
+                upload_file(sftp, local, &target, replace, p).await?;
+                target
+            }
+            None => {
+                let target = join(remote_dir, &name);
+                p.add(size, &target, false)?;
+                target
+            }
+        };
+        p.add(0, &target, true)?;
+        return Ok(target);
     }
-    // Walk the local tree first to know the total.
-    let mut files: Vec<(PathBuf, String, Option<u64>)> = Vec::new();
-    if local.is_dir() {
-        files.push((local.to_path_buf(), target.clone(), None));
-        let mut stack = vec![(local.to_path_buf(), target.clone())];
-        while let Some((dir, rdir)) = stack.pop() {
-            for e in std::fs::read_dir(&dir)?.flatten() {
-                let n = e.file_name().to_string_lossy().into_owned();
-                let rp = join(&rdir, &n);
-                let ft = e.file_type()?;
-                if ft.is_dir() {
-                    files.push((e.path(), rp.clone(), None));
-                    stack.push((e.path(), rp));
-                } else if ft.is_file() {
-                    files.push((e.path(), rp, Some(e.metadata()?.len())));
-                }
+
+    let mut root = join(remote_dir, &name);
+    // A file is in the way of the folder: "rename" picks a free name, the
+    // other policies fail at mkdir rather than delete it.
+    if let Ok(m) = sftp.metadata(root.clone()).await {
+        if !m.is_dir() && policy == Conflict::Rename {
+            root = unique_remote(sftp, remote_dir, &name).await;
+        }
+    }
+    // Walk the local tree first to know the total: (local, remote folder, name, size).
+    let mut files: Vec<(PathBuf, String, String, Option<u64>)> = Vec::new();
+    let mut stack = vec![(local.to_path_buf(), root.clone())];
+    while let Some((dir, rdir)) = stack.pop() {
+        for e in std::fs::read_dir(&dir)?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let ft = e.file_type()?;
+            if ft.is_dir() {
+                stack.push((e.path(), join(&rdir, &n)));
+                files.push((e.path(), rdir.clone(), n, None));
+            } else if ft.is_file() {
+                files.push((e.path(), rdir.clone(), n, Some(e.metadata()?.len())));
             }
         }
-    } else {
-        files.push((
-            local.to_path_buf(),
-            target.clone(),
-            Some(std::fs::metadata(local)?.len()),
-        ));
     }
-    p.total += files.iter().filter_map(|(_, _, s)| *s).sum::<u64>();
-    for (lpath, rpath, size) in &files {
+    p.total += files.iter().filter_map(|(_, _, _, s)| *s).sum::<u64>();
+    // Folders this transfer created: files in them need no existence check.
+    let mut fresh = HashSet::new();
+    if !sftp.try_exists(root.clone()).await.unwrap_or(false) {
+        sftp.create_dir(root.clone()).await.map_err(sftp_err)?;
+        fresh.insert(root.clone());
+    }
+    for (lpath, rdir, n, size) in &files {
+        let is_fresh = fresh.contains(rdir);
         match size {
             None => {
-                if sftp.try_exists(rpath.clone()).await.unwrap_or(false) {
-                    continue;
+                let rpath = join(rdir, n);
+                if is_fresh || !sftp.try_exists(rpath.clone()).await.unwrap_or(false) {
+                    sftp.create_dir(rpath.clone()).await.map_err(sftp_err)?;
+                    fresh.insert(rpath);
                 }
-                sftp.create_dir(rpath.clone()).await.map_err(sftp_err)?;
             }
-            Some(_) => {
-                let mut src = tokio::fs::File::open(lpath).await?;
-                let mut dst = sftp.create(rpath.clone()).await.map_err(sftp_err)?;
-                let mut buf = vec![0u8; CHUNK];
-                loop {
-                    let n = src.read(&mut buf).await?;
-                    if n == 0 {
-                        break;
-                    }
-                    dst.write_all(&buf[..n]).await?;
-                    p.add(n as u64, rpath, false)?;
-                }
-                dst.shutdown().await?;
-            }
+            Some(size) => match remote_target(sftp, rdir, n, policy, is_fresh).await {
+                Some((target, replace)) => upload_file(sftp, lpath, &target, replace, p).await?,
+                None => p.add(*size, &join(rdir, n), false)?,
+            },
         }
     }
-    p.add(0, &target, true)?;
-    Ok(target)
+    p.add(0, &root, true)?;
+    Ok(root)
 }
 
 /// Remote counterpart of [`unique`].
@@ -233,12 +465,8 @@ async fn unique_remote(sftp: &SftpSession, dir: &str, name: &str) -> String {
     if !sftp.try_exists(first.clone()).await.unwrap_or(false) {
         return first;
     }
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
     for i in 1..1000 {
-        let candidate = join(dir, &format!("{stem} ({i}){ext}"));
+        let candidate = join(dir, &numbered(name, i));
         if !sftp.try_exists(candidate.clone()).await.unwrap_or(false) {
             return candidate;
         }
@@ -251,17 +479,192 @@ pub fn unique(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     (1..)
-        .map(|i| dir.join(format!("{stem} ({i}){ext}")))
+        .map(|i| path.with_file_name(numbered(&name, i)))
         .find(|p| !p.exists())
         .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_names_that_are_paths() {
+        for bad in ["", ".", "..", "../x", "/etc/passwd", "a/b", "a\\b", "x\0y"] {
+            assert!(!safe_name(bad), "{bad:?}");
+        }
+        for ok in ["file.txt", ".bashrc", "..hidden", "имя файла"] {
+            assert!(safe_name(ok), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn conflict_setting_and_resolution() {
+        assert_eq!(Conflict::from_config("overwrite"), Conflict::Overwrite);
+        assert_eq!(Conflict::from_config("skip"), Conflict::Skip);
+        assert_eq!(Conflict::from_config("rename"), Conflict::Rename);
+        assert_eq!(
+            Conflict::from_config("ask"),
+            Conflict::Rename,
+            "unknown → safe default"
+        );
+        for c in [Conflict::Rename, Conflict::Overwrite, Conflict::Skip] {
+            assert_eq!(c.resolve(false), Resolution::Write, "{c:?}");
+        }
+        assert_eq!(Conflict::Rename.resolve(true), Resolution::Rename);
+        assert_eq!(Conflict::Overwrite.resolve(true), Resolution::Replace);
+        assert_eq!(Conflict::Skip.resolve(true), Resolution::Skip);
+    }
+
+    #[test]
+    fn temp_and_numbered_names() {
+        assert_eq!(part_name("a.txt", "1234abcd"), ".a.txt.orbit-part-1234abcd");
+        let (a, b) = (part_tag(), part_tag());
+        assert_eq!(a.len(), 8);
+        assert_ne!(a, b);
+        assert!(safe_name(&part_name("report.pdf", &a)));
+
+        assert_eq!(numbered("a.txt", 1), "a (1).txt");
+        assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
+        assert_eq!(numbered(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(numbered("Makefile", 3), "Makefile (3)");
+
+        assert_eq!(split_remote("/home/u/a.txt"), ("/home/u", "a.txt"));
+        assert_eq!(split_remote("/a.txt"), ("/", "a.txt"));
+        assert_eq!(split_remote("a.txt"), (".", "a.txt"));
+    }
+
+    fn temp_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("orbit-transfer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// An SFTP session to an in-process server over the local filesystem.
+    async fn session() -> SftpSession {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        russh_sftp::server::run(server, crate::sftp::fs_server::FsSftp::default()).await;
+        SftpSession::new(client).await.unwrap()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_upload_applies_conflict_policy_per_file() {
+        let s = session().await;
+        let dir = temp_dir();
+        let local = dir.join("src");
+        std::fs::create_dir_all(local.join("sub")).unwrap();
+        std::fs::write(local.join("a.txt"), b"new a").unwrap();
+        std::fs::write(local.join("sub/b.txt"), b"new b").unwrap();
+        let remote = dir.join("remote");
+        std::fs::create_dir_all(remote.join("src/sub")).unwrap();
+        std::fs::write(remote.join("src/a.txt"), b"old a").unwrap();
+        let remote_dir = remote.to_string_lossy().into_owned();
+
+        let cancel = AtomicBool::new(false);
+        let emit = |_: TransferEvent| {};
+        let run = |conflict| {
+            let mut p = Progress::new(&cancel, &emit);
+            p.conflict = conflict;
+            p
+        };
+
+        // Rename: the existing file is kept, the new one gets a numbered name.
+        upload(&s, &local, &remote_dir, &mut run(Conflict::Rename))
+            .await
+            .unwrap();
+        assert_eq!(names(&remote.join("src")), ["a (1).txt", "a.txt", "sub"]);
+        assert_eq!(std::fs::read(remote.join("src/a.txt")).unwrap(), b"old a");
+        assert_eq!(
+            std::fs::read(remote.join("src/sub/b.txt")).unwrap(),
+            b"new b"
+        );
+
+        // Skip: nothing changes.
+        std::fs::write(local.join("a.txt"), b"newer a").unwrap();
+        upload(&s, &local, &remote_dir, &mut run(Conflict::Skip))
+            .await
+            .unwrap();
+        assert_eq!(names(&remote.join("src")), ["a (1).txt", "a.txt", "sub"]);
+        assert_eq!(std::fs::read(remote.join("src/a.txt")).unwrap(), b"old a");
+
+        // Overwrite: replaced in place, keeping the old file's mode; no temp files left.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = std::fs::Permissions::from_mode(0o640);
+            std::fs::set_permissions(remote.join("src/a.txt"), perms).unwrap();
+        }
+        upload(&s, &local, &remote_dir, &mut run(Conflict::Overwrite))
+            .await
+            .unwrap();
+        assert_eq!(names(&remote.join("src")), ["a (1).txt", "a.txt", "sub"]);
+        assert_eq!(std::fs::read(remote.join("src/a.txt")).unwrap(), b"newer a");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(remote.join("src/a.txt"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o640);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelled_transfers_keep_the_existing_file() {
+        let s = session().await;
+        let dir = temp_dir();
+        let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.join("big.bin"), &big).unwrap();
+        let remote = dir.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::write(remote.join("big.bin"), b"good").unwrap();
+        let local = dir.join("local");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("big.bin"), b"good").unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let emit = |_: TransferEvent| {};
+        let mut p = Progress::new(&cancel, &emit);
+        p.conflict = Conflict::Overwrite;
+
+        let r = upload(&s, &dir.join("big.bin"), &remote.to_string_lossy(), &mut p).await;
+        assert_eq!(r.unwrap_err().code(), Some("transfer.cancelled"));
+        assert_eq!(names(&remote), ["big.bin"], "no partial file left");
+        assert_eq!(std::fs::read(remote.join("big.bin")).unwrap(), b"good");
+
+        let r = download(&s, &dir.join("big.bin").to_string_lossy(), &local, &mut p).await;
+        assert_eq!(r.unwrap_err().code(), Some("transfer.cancelled"));
+        assert_eq!(names(&local), ["big.bin"], "no partial file left");
+        assert_eq!(std::fs::read(local.join("big.bin")).unwrap(), b"good");
+
+        // Completed transfers replace the file and leave no temp files.
+        cancel.store(false, Ordering::Relaxed);
+        upload(&s, &dir.join("big.bin"), &remote.to_string_lossy(), &mut p)
+            .await
+            .unwrap();
+        assert_eq!(names(&remote), ["big.bin"]);
+        assert_eq!(std::fs::read(remote.join("big.bin")).unwrap(), big);
+        download(&s, &dir.join("big.bin").to_string_lossy(), &local, &mut p)
+            .await
+            .unwrap();
+        assert_eq!(names(&local), ["big.bin"]);
+        assert_eq!(std::fs::read(local.join("big.bin")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

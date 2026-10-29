@@ -133,11 +133,11 @@ function Browser({ paneId, initial }: { paneId: string; initial: string }) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 pt-[10vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center dialog-backdrop pt-[10vh]"
       onMouseDown={close}
     >
       <div
-        className="animate-pop flex max-h-[72vh] w-[min(820px,94vw)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+        className="animate-pop flex max-h-[72vh] w-[min(820px,94vw)] flex-col overflow-hidden dialog-card bg-surface"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >

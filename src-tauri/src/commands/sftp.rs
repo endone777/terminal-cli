@@ -163,7 +163,8 @@ pub async fn sftp_download(
         };
         let r = async {
             let mut progress = Progress::new(&cancel, &emit);
-            progress.overwrite = crate::config::load().sftp.conflict == "overwrite";
+            progress.conflict =
+                transfer::Conflict::from_config(&crate::config::load().sftp.conflict);
             for path in &remote {
                 transfer::download(&s, path, &dir, &mut progress).await?;
             }
@@ -195,7 +196,8 @@ pub async fn sftp_upload(
         };
         let r = async {
             let mut progress = Progress::new(&cancel, &emit);
-            progress.overwrite = crate::config::load().sftp.conflict == "overwrite";
+            progress.conflict =
+                transfer::Conflict::from_config(&crate::config::load().sftp.conflict);
             for path in &local {
                 transfer::upload(&s, std::path::Path::new(path), &remote_dir, &mut progress)
                     .await?;
@@ -247,7 +249,13 @@ pub async fn sftp_edit(
         .join("orbit-edit")
         .join(uuid::Uuid::new_v4().to_string());
     tokio::fs::create_dir_all(&dir).await?;
-    let local = dir.join(&file.name);
+    // The name comes from a server listing: keep only a plain file name.
+    let name = if transfer::safe_name(&file.name) {
+        file.name.as_str()
+    } else {
+        "file"
+    };
+    let local = dir.join(name);
     let data = s.read(file.path.clone()).await.map_err(sftp::sftp_err)?;
     tokio::fs::write(&local, &data).await?;
     app.opener()
@@ -272,7 +280,7 @@ pub async fn sftp_edit(
             if now.is_some() && now != last {
                 last = now;
                 let ev = match tokio::fs::read(&local).await {
-                    Ok(bytes) => match s.write(remote.clone(), &bytes).await {
+                    Ok(bytes) => match transfer::overwrite(&s, &remote, &bytes).await {
                         Ok(()) => EditEvent::Uploaded,
                         Err(e) => EditEvent::Failed {
                             message: e.to_string(),

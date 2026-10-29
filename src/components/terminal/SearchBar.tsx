@@ -47,8 +47,13 @@ export function SearchBar({ paneId }: { paneId: string }) {
       setResult(null);
       return;
     }
-    if (dir === 1) t.search.findNext(q, opts);
-    else t.search.findPrevious(q, opts);
+    try {
+      if (dir === 1) t.search.findNext(q, opts);
+      else t.search.findPrevious(q, opts);
+    } catch {
+      // A regex still being typed ("foo(") is not valid yet.
+      setResult({ index: -1, count: 0 });
+    }
   };
 
   const close = () => {

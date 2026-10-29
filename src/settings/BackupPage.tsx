@@ -67,13 +67,30 @@ export function BackupPage() {
       if (bundle.config)
         useSettings.getState().update(() => mergeDeep(defaultConfig, bundle.config));
       for (const s of snippets) await ipc.snippetsSave(s);
-      // Hosts keep their ids so jump-host links survive; jump hosts are saved first.
-      const ordered = [...hosts].sort((a, b) => Number(!!a.jumpHostId) - Number(!!b.jumpHostId));
-      for (const h of ordered)
-        await ipc.hostsSave({ ...h, passwordSaved: false, passphraseSaved: false }).catch(() => {});
+      // Hosts keep their ids so jump-host links survive. A host saves only once
+      // its jump host exists, so chains (app → bastion2 → bastion1) take passes.
+      let pending = hosts;
+      let lastError: unknown = null;
+      while (pending.length) {
+        const failed: typeof hosts = [];
+        for (const h of pending)
+          await ipc.hostsSave({ ...h, passwordSaved: false, passphraseSaved: false }).catch((e) => {
+            lastError = e;
+            failed.push(h);
+          });
+        if (failed.length === pending.length) break;
+        pending = failed;
+      }
       for (const f of bundle.folders ?? []) await ipc.foldersSave(f).catch(() => {});
       await Promise.all([useSnippets.getState().load(), useHosts.getState().load()]);
-      setStatus(t("backup.imported"));
+      setStatus(
+        pending.length
+          ? t("backup.hostsSkipped", {
+              names: pending.map((h) => h.name || h.host).join(", "),
+              error: formatError(lastError),
+            })
+          : t("backup.imported"),
+      );
     } catch (err) {
       setStatus(formatError(err));
     }

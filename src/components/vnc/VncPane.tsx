@@ -132,13 +132,21 @@ function Status({ view }: { view: VncView }) {
   useEffect(() => input.current?.focus(), [s.kind]);
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-bg/85">
-      <div className="w-[min(360px,90%)] rounded-xl border border-line bg-surface p-5 text-center shadow-2xl">
+      <div className="w-[min(360px,90%)] dialog-card bg-surface p-5 text-center">
         <div className="mb-2 text-sm font-semibold text-fg">{view.opts.label}</div>
         {s.kind === "connecting" && (
           <div className="flex items-center justify-center gap-2 text-xs text-muted">
             <LoaderCircle size={14} className="animate-spin" />
-            {t("vnc.connecting")}
+            {s.retry ? t("vnc.restoring", { n: s.retry }) : t("vnc.connecting")}
           </div>
+        )}
+        {s.kind === "connecting" && s.retry && (
+          <button
+            onClick={() => view.stopRetrying()}
+            className="mt-3 rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-fg"
+          >
+            {t("common.cancel")}
+          </button>
         )}
         {s.kind === "password" && (
           <form
@@ -157,7 +165,7 @@ function Status({ view }: { view: VncView }) {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-md border border-line bg-bg px-3 py-2 text-fg outline-none focus:border-accent"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
             />
             {savedHost && (
               <label className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-muted">

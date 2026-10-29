@@ -31,6 +31,16 @@ interface SettingsState {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** Settings changed in the last 300 ms and not written yet. */
+let pending: Config | null = null;
+
+/** Writes settings still waiting for the debounce, e.g. when the window goes away. */
+export function flushSettings(): Promise<void> {
+  clearTimeout(saveTimer);
+  const config = pending;
+  pending = null;
+  return config ? ipc.saveConfig(config).catch(() => {}) : Promise.resolve();
+}
 
 export const useSettings = create<SettingsState>((set, get) => ({
   loaded: false,
@@ -62,7 +72,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
     set({ config });
     clearTimeout(saveTimer);
     if (inTauri) {
-      saveTimer = setTimeout(() => void ipc.saveConfig(config), 300);
+      pending = config;
+      saveTimer = setTimeout(() => void flushSettings(), 300);
       void ipc.vaultSetAutoLock(config.security.autoLockMinutes);
     }
   },
@@ -99,3 +110,12 @@ useSettings.subscribe((s) => {
   }
 });
 applyThemeToDocument(builtinThemes[0]);
+
+// A setting toggled right before the window closes or hides is not lost.
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => void flushSettings());
+  window.addEventListener("beforeunload", () => void flushSettings());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushSettings();
+  });
+}

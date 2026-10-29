@@ -74,9 +74,23 @@ impl Default for Sftp {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Appearance {
+    /// GPU compositing in the Linux webview: "auto", "on" or "off".
+    pub gpu: String,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { gpu: "auto".into() }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub appearance: Appearance,
     pub terminal: TerminalSettings,
     pub security: Security,
     pub ssh: Ssh,

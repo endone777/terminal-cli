@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use russh::client::KeyboardInteractiveAuthResponse;
+use russh::client::{AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::{self, PrivateKey, PrivateKeyWithHashAlg};
+use russh::MethodKind;
 use serde::{Deserialize, Serialize};
 
 use super::client::{SshHandle, Target};
@@ -51,7 +52,10 @@ pub async fn authenticate(
             None if c.method == AuthMethod::Auto => default_keys(),
             None => return Err(Error::coded("ssh.no_key", "no key file configured")),
         };
-        let explicit = c.key_path.is_some();
+        // Only the "key" method insists on its key. In Auto a configured key that
+        // cannot be read (a .pub for an agent, a file from another machine) is
+        // skipped like OpenSSH does, and the agent or password still get a go.
+        let explicit = c.method == AuthMethod::Key;
         for path in paths {
             let Some(key) = load_key(&path, c.passphrase.as_deref(), &prompter, explicit).await?
             else {
@@ -71,22 +75,33 @@ pub async fn authenticate(
     if use_password {
         let mut stored_failed = false;
         if let Some(pw) = &c.password {
-            if handle
+            match handle
                 .authenticate_password(user, pw)
                 .await
                 .map_err(other)?
-                .success()
             {
-                return Ok(());
+                AuthResult::Success => return Ok(()),
+                // Wrong only if the server takes passwords at all; a PAM-only
+                // server ("password" off) still gets it at its "Password:" prompt.
+                AuthResult::Failure {
+                    remaining_methods, ..
+                } => stored_failed = remaining_methods.contains(&MethodKind::Password),
             }
-            stored_failed = true;
         }
-        let stored = if stored_failed {
+        let mut stored = if stored_failed {
             None
         } else {
             c.password.as_deref()
         };
-        match keyboard_interactive(handle, t, stored, &prompter).await? {
+        // A typo at the prompt gets another try, as in OpenSSH.
+        let mut outcome = KbdOutcome::Failed;
+        for _ in 0..3 {
+            outcome = keyboard_interactive(handle, t, stored.take(), &prompter).await?;
+            if !matches!(outcome, KbdOutcome::Failed) {
+                break;
+            }
+        }
+        match outcome {
             KbdOutcome::Success => return Ok(()),
             KbdOutcome::Failed => {}
             KbdOutcome::Unsupported => {
@@ -172,6 +187,11 @@ async fn load_key(
         if let Ok(k) = keys::load_secret_key(&path, Some(&pp)) {
             return Ok(Some(k));
         }
+    }
+    // In Auto another key, the agent or a password may still work.
+    if !explicit {
+        log::info!("giving up on key {}: wrong passphrase", path.display());
+        return Ok(None);
     }
     Err(Error::coded_arg(
         "ssh.wrong_passphrase",

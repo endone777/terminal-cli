@@ -46,9 +46,6 @@ export function SnippetsPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 items-center gap-1 pr-1.5 pl-3">
-        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
-          {t("snippets.title")}
-        </span>
         <div className="flex-1" />
         <IconBtn title={t("snippets.new")} onClick={() => useSnippets.getState().edit({})}>
           <Plus size={14} />
@@ -61,7 +58,7 @@ export function SnippetsPanel() {
         </IconBtn>
       </div>
       <div className="px-2 pb-2">
-        <div className="flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-bg px-2">
           <Search size={13} className="text-muted" />
           <input
             value={query}

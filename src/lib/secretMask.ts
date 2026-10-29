@@ -15,8 +15,12 @@ interface Mask {
 const BACKLOG = 400;
 
 export class SecretMasker {
-  /** First buffer line that may still change (the cursor's logical line). */
-  private next = 0;
+  /**
+   * First buffer line that may still change (the cursor's logical line). A
+   * marker, not a line number: numbers shift once the scrollback is full and
+   * after a clear or reset, which stopped all masking for good.
+   */
+  private next: IMarker | null = null;
   private masks = new Map<string, Mask[]>();
   private revealed = new Set<string>();
   private frame = 0;
@@ -39,7 +43,10 @@ export class SecretMasker {
     if (!this.enabled() || this.term.buffer.active.type === "alternate") return;
     const buf = this.term.buffer.normal;
     const cursor = buf.baseY + buf.cursorY;
-    let y = Math.max(this.next, cursor - BACKLOG, 0);
+    const from = this.next && !this.next.isDisposed ? this.next.line : -1;
+    if (from < 0 || from > cursor) this.prune();
+    let y = from >= 0 && from <= cursor ? Math.max(from, cursor - BACKLOG) : cursor - BACKLOG;
+    y = Math.max(y, 0);
     while (y > 0 && buf.getLine(y)?.isWrapped) y--;
     const cols = this.term.cols;
     while (y <= cursor) {
@@ -52,7 +59,7 @@ export class SecretMasker {
       }
       // The cursor's line is still being written (or typed at the prompt): later.
       if (y + rows > cursor) {
-        this.next = y;
+        this.setNext(y, cursor);
         break;
       }
       for (const m of findSecrets(text)) {
@@ -62,6 +69,21 @@ export class SecretMasker {
       }
       y += rows;
     }
+  }
+
+  private setNext(line: number, cursor: number) {
+    if (this.next && !this.next.isDisposed && this.next.line === line) return;
+    this.next?.dispose();
+    this.next = this.term.registerMarker(line - cursor) ?? null;
+  }
+
+  /** Forgets covers whose lines were trimmed or cleared away. */
+  private prune() {
+    for (const [key, parts] of this.masks)
+      if (parts.every((p) => p.marker.isDisposed)) {
+        for (const p of parts) p.decoration.dispose();
+        this.masks.delete(key);
+      }
   }
 
   private mask(key: string, line: number, start: number, end: number, cursor: number) {
@@ -124,6 +146,7 @@ export class SecretMasker {
 
   dispose() {
     cancelAnimationFrame(this.frame);
+    this.next?.dispose();
     this.clear();
   }
 }

@@ -21,10 +21,11 @@ import { StatusBar } from "@/components/layout/StatusBar";
 import { TitleBar } from "@/components/layout/TitleBar";
 import { Workspace } from "@/components/terminal/Workspace";
 import { handleShortcut } from "@/lib/actions";
+import { dropSecretHistory } from "@/lib/historySecrets";
 import { inTauri } from "@/lib/ipc";
 import { terminals } from "@/lib/terminals";
 import { useHosts } from "@/stores/hosts";
-import { activeTheme, useSettings } from "@/stores/settings";
+import { activeTheme, flushSettings, useSettings } from "@/stores/settings";
 import { useTabs } from "@/stores/tabs";
 import { useUi } from "@/stores/ui";
 import { useVault } from "@/stores/vault";
@@ -141,6 +142,8 @@ function saveSession() {
 if (inTauri) {
   const win = getCurrentWindow();
   void win.onCloseRequested(async (e) => {
+    // A setting changed a moment ago is still waiting for its debounced save.
+    await flushSettings();
     const all = useTabs.getState().tabs.flatMap((tab) => leaves(tab.root));
     const busy = busyPanes(all).length;
     // File transfers in flight would be cut off too.
@@ -254,7 +257,13 @@ export default function App() {
     void useSnippets.getState().load();
     void useLayouts.getState().load();
     // Seed local suggestions from the shell's own history files.
-    if (inTauri) void backend.historyImportLocal().catch(() => {});
+    if (inTauri)
+      void backend
+        .historyImportLocal()
+        .then(async () => {
+          if (useSettings.getState().config.terminal.hideSecrets) await dropSecretHistory();
+        })
+        .catch(() => {});
   }, []);
 
   // Shortcuts when focus is outside a terminal (terminals forward their own keys).
@@ -316,7 +325,7 @@ export default function App() {
       ) : (
         <TitleBar />
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 gap-1.5 px-1.5">
         {sidebarOpen && <Sidebar />}
         <main className="relative min-w-0 flex-1">{loaded && <Workspace />}</main>
         {filesOpen && <FilesPanel />}

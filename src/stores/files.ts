@@ -118,6 +118,7 @@ export const useFiles = create<FilesState>((set, get) => {
     }
   };
 
+  const requests: Record<string, number> = {};
   return {
     panelOpen: false,
     showHidden: false,
@@ -129,6 +130,10 @@ export const useFiles = create<FilesState>((set, get) => {
     setShowHidden: (showHidden) => set({ showHidden }),
 
     async open(sessionId, path) {
+      // Only the latest request per session may land: a slow listing of a
+      // folder the user already left must not replace the current one.
+      const req = (requests[sessionId] ?? 0) + 1;
+      requests[sessionId] = req;
       const prev = get().folders[sessionId];
       set((s) => ({
         folders: {
@@ -143,6 +148,7 @@ export const useFiles = create<FilesState>((set, get) => {
       }));
       try {
         const r = await ipc.sftpList(sessionId, path);
+        if (requests[sessionId] !== req) return;
         set((s) => ({
           folders: {
             ...s.folders,
@@ -150,6 +156,7 @@ export const useFiles = create<FilesState>((set, get) => {
           },
         }));
       } catch (err) {
+        if (requests[sessionId] !== req) return;
         set((s) => ({
           folders: {
             ...s.folders,

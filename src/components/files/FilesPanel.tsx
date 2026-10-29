@@ -1,5 +1,4 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowUp,
@@ -21,10 +20,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { currentLocale, formatError, useT } from "@/i18n";
-import { dropPoint } from "@/lib/dropPoint";
 import { formatBytes, formatRate } from "@/lib/format";
 import { inTauri, ipc, type RemoteEntry } from "@/lib/ipc";
-import { isWindows } from "@/lib/platform";
 import { terminals } from "@/lib/terminals";
 import { shellEscape } from "@/suggest/engine";
 import { isDirEntry, joinPath, parentPath, useFiles, type Transfer } from "@/stores/files";
@@ -50,7 +47,7 @@ export function FilesPanel() {
   const isSsh = !!pane?.ssh;
 
   return (
-    <aside className="ui-chrome animate-slide-right flex h-full w-[360px] shrink-0 flex-col border-l border-line bg-surface">
+    <aside className="ui-chrome animate-slide-right panel-card flex h-full w-[360px] shrink-0 flex-col bg-surface">
       <div className="flex h-9 items-center gap-2 pr-1.5 pl-3">
         <Folder size={13} className="text-accent" />
         <span className="truncate text-[11px] font-semibold tracking-wider text-muted uppercase">
@@ -108,35 +105,18 @@ function Browser({ sessionId, paneId }: { sessionId: string; paneId: string }) {
   };
   const selectedEntries = () => entries.filter((e) => selected.has(e.path));
 
-  // Files dropped from the system onto the panel are uploaded to the current folder.
+  // Files dropped from the system anywhere on the window go to the current
+  // folder while the panel is open: nothing else takes drops, and hit-testing
+  // the panel failed under Linux scaling (GTK coordinates vs CSS zoom).
   useEffect(() => {
     if (!inTauri) return;
-    // Screen pixels per page pixel, measured rather than taken from
-    // devicePixelRatio, which also counts the webview's zoom.
-    let ratio = devicePixelRatio;
-    const measure = () =>
-      void getCurrentWindow()
-        .innerSize()
-        .then((size) => {
-          if (window.innerWidth) ratio = size.width / window.innerWidth;
-        })
-        .catch(() => {});
-    measure();
-    // The whole sidebar takes drops: header, list and transfers alike.
-    const inside = (x: number, y: number) => {
-      const r = (rootRef.current?.closest("aside") ?? rootRef.current)?.getBoundingClientRect();
-      const p = dropPoint({ x, y }, isWindows, ratio);
-      return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
-    };
     const un = getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
-      if (p.type === "enter") measure();
-      if (p.type === "enter" || p.type === "over") setDropping(inside(p.position.x, p.position.y));
+      if (p.type === "enter" || p.type === "over") setDropping(true);
       else if (p.type === "drop") {
         setDropping(false);
         const cur = files().folders[sessionId]?.path;
-        if (cur && p.paths.length && inside(p.position.x, p.position.y))
-          void files().upload(sessionId, p.paths, cur);
+        if (cur && p.paths.length) void files().upload(sessionId, p.paths, cur);
       } else setDropping(false);
     });
     return () => void un.then((f) => f());
@@ -358,8 +338,18 @@ function Browser({ sessionId, paneId }: { sessionId: string; paneId: string }) {
       </div>
 
       {dropping && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-accent/10 text-sm font-medium text-accent">
-          {t("files.dropHere")}
+        <div className="dialog-backdrop pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-8">
+          <div className="flex h-full max-h-[420px] w-full max-w-[640px] flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-surface/90 text-center">
+            <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+              <Upload size={30} />
+            </span>
+            <div className="text-[16px] font-semibold text-fg">{t("files.dropHere")}</div>
+            {folder?.path && (
+              <div className="max-w-[90%] truncate font-mono text-[12px] text-muted">
+                {folder.path}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

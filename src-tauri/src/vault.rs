@@ -120,7 +120,17 @@ impl Vault {
     fn with_params(path: PathBuf, kdf_params: (u32, u32, u32)) -> Self {
         let file = std::fs::read_to_string(&path).ok().and_then(|t| {
             serde_json::from_str::<VaultFile>(&t)
-                .map_err(|e| log::error!("vault file unreadable: {e}"))
+                .map_err(|e| {
+                    // Looks like "no vault" from here on, and creating one would
+                    // write over it: keep the damaged file aside for recovery.
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let aside = path.with_extension(format!("json.broken-{stamp}"));
+                    log::error!("vault file unreadable ({e}); moved to {}", aside.display());
+                    let _ = std::fs::rename(&path, &aside);
+                })
                 .ok()
         });
         Self {
@@ -340,6 +350,27 @@ mod tests {
         let path = dir.join("vault.json");
         // Cheap KDF parameters keep the tests fast.
         (Vault::with_params(path.clone(), (256, 1, 1)), path)
+    }
+
+    #[test]
+    fn damaged_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("orbit-vault-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vault.json");
+        std::fs::write(&path, "{ truncated").unwrap();
+        let v = Vault::with_params(path.clone(), (8, 1, 1));
+        assert!(!v.status().exists);
+        v.create("pw").unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("broken"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(kept[0].path()).unwrap(),
+            "{ truncated"
+        );
     }
 
     #[test]

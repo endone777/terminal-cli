@@ -83,7 +83,8 @@ pub fn session_spawn_local(
             .filter(|(k, _)| valid_env_name(k)),
     );
 
-    let id = uuid::Uuid::new_v4().to_string();
+    // Reserved first: the shell may exit before `insert` below.
+    let id = manager.reserve();
     let mgr = manager.inner().clone();
     let exit_id = id.clone();
 
@@ -99,10 +100,12 @@ pub fn session_spawn_local(
         },
         move |code| {
             log::info!("session {exit_id} exited with {code:?}");
-            mgr.remove(&exit_id);
+            mgr.finish(&exit_id);
             let _ = on_event.send(SessionEvent::Exit { code, reason: None });
         },
-    )?;
+    )
+    .inspect_err(|_| manager.cancel(&id))?;
+    // False if it already exited; the exit event has been sent either way.
     manager.insert(id.clone(), Box::new(pty));
     Ok(id)
 }

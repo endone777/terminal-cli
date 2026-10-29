@@ -7,7 +7,7 @@ import { newId } from "@/lib/panes";
 import { useSettings } from "@/stores/settings";
 
 const field =
-  "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function EnvironmentsPage() {
   const t = useT();

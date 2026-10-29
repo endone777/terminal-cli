@@ -6,6 +6,7 @@ import { useT } from "@/i18n";
 import { readClipboard, writeClipboard } from "@/lib/clipboard";
 import { parseDelimited } from "@/lib/dbEdit";
 import type { FkLink } from "@/lib/db";
+import { macShortcuts } from "@/lib/keymap";
 
 const ROW_H = 24;
 const OVERSCAN = 12;
@@ -447,7 +448,7 @@ export function ResultGrid({
                 }
               }}
               placeholder={t("db.grid.find")}
-              className="w-56 rounded border border-line bg-bg px-2 py-0.5 text-fg outline-none focus:border-accent"
+              className="w-56 rounded border border-line bg-bg px-2 py-0.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
             />
             <span className="text-muted tabular-nums">
               {find.q ? `${matches.length ? find.at + 1 : 0}/${matches.length}` : ""}
@@ -652,7 +653,7 @@ export function ResultGrid({
                     } else if (e.key === "Escape") closeEdit();
                   }}
                   rows={Math.min(14, Math.max(4, edit.value.split("\n").length + 1))}
-                  className="w-full resize-y rounded border border-line bg-bg p-2 font-mono text-[12px] text-fg outline-none focus:border-accent"
+                  className="w-full resize-y rounded border border-line bg-bg p-2 font-mono text-[12px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
                 />
                 <div className="flex items-center gap-2 text-[11px] text-muted">
                   {edit.error ? (
@@ -734,7 +735,7 @@ export function ResultGrid({
                     {
                       label: t("db.cell.duplicateRow"),
                       run: () => addRow(ri),
-                      hint: "Ctrl+D",
+                      hint: macShortcuts("Ctrl+D"),
                     },
                     {
                       label: t("db.cell.insertRow"),
@@ -745,7 +746,7 @@ export function ResultGrid({
                       label: t(deleted ? "db.cell.restoreRow" : "db.cell.deleteRow"),
                       run: () => editing.toggleDelete(ri),
                       danger: !deleted,
-                      hint: "Ctrl+Delete",
+                      hint: macShortcuts("Ctrl+Delete"),
                     },
                   ]
                 : []),

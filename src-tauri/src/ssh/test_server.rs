@@ -37,6 +37,8 @@ struct Srv {
     channels: Arc<Mutex<std::collections::HashMap<ChannelId, Channel<Msg>>>>,
     /// Stdin of running exec commands (None closes it on EOF).
     exec_stdin: ExecStdin,
+    /// Channels the client closed, to verify nothing is left open.
+    closed: Arc<Mutex<Vec<ChannelId>>>,
 }
 
 impl server::Server for Srv {
@@ -265,6 +267,15 @@ impl server::Handler for Srv {
         Ok(())
     }
 
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.closed.lock().unwrap().push(channel);
+        Ok(())
+    }
+
     async fn channel_eof(
         &mut self,
         channel: ChannelId,
@@ -308,6 +319,7 @@ pub struct TestServer {
     pub port: u16,
     pub host_key: PublicKey,
     pub forwarded: Arc<Mutex<Vec<String>>>,
+    pub closed: Arc<Mutex<Vec<ChannelId>>>,
 }
 
 pub async fn start(host_key_seed: u8, allowed_key: Option<PublicKey>) -> TestServer {
@@ -317,11 +329,15 @@ pub async fn start(host_key_seed: u8, allowed_key: Option<PublicKey>) -> TestSer
         keys: vec![host_key],
         auth_rejection_time: std::time::Duration::from_millis(1),
         auth_rejection_time_initial: Some(std::time::Duration::from_millis(0)),
+        // Session channels are kept (for subsystems) but never read here:
+        // room enough that their queues do not stall the server in bulk tests.
+        channel_buffer_size: 4096,
         ..Default::default()
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let forwarded = Arc::new(Mutex::new(Vec::new()));
+    let closed: Arc<Mutex<Vec<ChannelId>>> = Arc::default();
     let mut srv = Srv {
         allowed_key,
         size: Arc::new(Mutex::new((0, 0))),
@@ -329,6 +345,7 @@ pub async fn start(host_key_seed: u8, allowed_key: Option<PublicKey>) -> TestSer
         sessions: Arc::default(),
         channels: Arc::default(),
         exec_stdin: Arc::default(),
+        closed: closed.clone(),
     };
     tokio::spawn(async move {
         let _ = srv.run_on_socket(config, &listener).await;
@@ -337,6 +354,7 @@ pub async fn start(host_key_seed: u8, allowed_key: Option<PublicKey>) -> TestSer
         port,
         host_key: public,
         forwarded,
+        closed,
     }
 }
 

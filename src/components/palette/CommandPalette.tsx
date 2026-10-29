@@ -3,15 +3,18 @@ import {
   BookMarked,
   BookOpen,
   Check,
-  ChevronRight,
+  AppWindow,
   CircleOff,
+  Columns2,
   Languages,
   LayoutTemplate,
   Monitor,
   Palette,
   Save,
   Server,
+  Search,
   Settings2,
+  ShieldCheck,
   Sparkles,
   SquareTerminal,
   Tag,
@@ -21,7 +24,14 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { LOCALES, t, useLocale, useT, type Key } from "@/i18n";
-import { actionAvailable, actionKeys, actions, actionTitle, type Action } from "@/lib/actions";
+import {
+  actionAvailable,
+  actionKeys,
+  actions,
+  actionTitle,
+  type Action,
+  type ActionGroup,
+} from "@/lib/actions";
 import { comboLabel } from "@/lib/keymap";
 import { connectHost, quickConnect } from "@/lib/ssh";
 import { applyCommand } from "@/lib/snippets";
@@ -71,7 +81,19 @@ const groupCls =
   "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:text-muted";
 const itemCls = "flex cursor-default items-center gap-2.5 rounded-lg px-3 py-2 text-fg/90";
 const kbdCls =
-  "ml-auto rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-[10px] text-muted";
+  "ml-auto rounded-lg border border-line bg-bg px-1.5 py-0.5 text-[10.5px] text-muted shadow-[inset_0_-1px_0] shadow-line";
+
+/** An icon per action group, so a long list can be scanned by shape. */
+const GROUP_ICONS: Record<ActionGroup, typeof Search> = {
+  App: Settings2,
+  Commands: Zap,
+  Panes: Columns2,
+  Security: ShieldCheck,
+  SSH: Server,
+  Tabs: AppWindow,
+  Terminal: SquareTerminal,
+  View: Monitor,
+};
 
 export function CommandPalette() {
   const t = useT();
@@ -97,7 +119,7 @@ export function CommandPalette() {
   if (!mode) return null;
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 pt-[12vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center dialog-backdrop pt-[12vh]"
       onMouseDown={dismiss}
     >
       <Command
@@ -106,7 +128,7 @@ export function CommandPalette() {
         label="Command palette"
         // Snippet search ranks by description itself; cmdk's own filter would hide results.
         shouldFilter={mode !== "snippets" && mode !== "reference" && mode !== "commands"}
-        className="animate-pop w-[min(600px,92vw)] overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+        className="animate-pop w-[min(620px,92vw)] overflow-hidden rounded-2xl border border-line bg-surface/95 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)] backdrop-blur-xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           shiftHeld = e.shiftKey;
@@ -116,13 +138,16 @@ export function CommandPalette() {
           }
         }}
       >
-        <Command.Input
-          autoFocus
-          value={query}
-          onValueChange={setQuery}
-          placeholder={t(PLACEHOLDER[mode])}
-          className="w-full border-b border-line bg-transparent px-4 py-3 text-sm text-fg outline-none placeholder:text-muted"
-        />
+        <div className="flex items-center gap-2.5 border-b border-line px-4">
+          <Search size={16} className="shrink-0 text-muted" />
+          <Command.Input
+            autoFocus
+            value={query}
+            onValueChange={setQuery}
+            placeholder={t(PLACEHOLDER[mode])}
+            className="w-full bg-transparent py-3.5 text-[14px] text-fg outline-none placeholder:text-muted"
+          />
+        </div>
         <Command.List className="max-h-[360px] overflow-y-auto p-1.5">
           <Command.Empty className="px-3 py-6 text-center text-muted">
             {t("palette.empty")}
@@ -136,6 +161,17 @@ export function CommandPalette() {
           {mode === "snippets" && <SnippetList onDone={dismiss} query={query} />}
           {mode === "reference" && <ReferenceList onDone={dismiss} query={query} />}
         </Command.List>
+        <div className="flex items-center gap-3 border-t border-line px-4 py-2 text-[11px] text-muted">
+          <span>
+            <kbd className={kbdCls.replace("ml-auto ", "")}>↑↓</kbd> {t("palette.hint.move")}
+          </span>
+          <span>
+            <kbd className={kbdCls.replace("ml-auto ", "")}>↵</kbd> {t("palette.hint.run")}
+          </span>
+          <span>
+            <kbd className={kbdCls.replace("ml-auto ", "")}>esc</kbd> {t("palette.hint.close")}
+          </span>
+        </div>
       </Command>
     </div>
   );
@@ -158,6 +194,7 @@ function Commands({ onDone, query }: { onDone: () => void; query: string }) {
 
   const item = (a: Action, group: Action["group"]) => {
     const title = actionTitle(a);
+    const Icon = GROUP_ICONS[group];
     return (
       <Command.Item
         key={a.id}
@@ -168,7 +205,7 @@ function Commands({ onDone, query }: { onDone: () => void; query: string }) {
           a.run();
         }}
       >
-        <ChevronRight size={14} className="text-muted" />
+        <Icon size={14} className="shrink-0 text-muted" />
         <span>{title}</span>
         {query.trim() && <span className="text-[11px] text-muted">{t(`group.${group}`)}</span>}
         {actionKeys(a)[0] && <kbd className={kbdCls}>{comboLabel(actionKeys(a)[0])}</kbd>}

@@ -26,7 +26,7 @@ function Form() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[18vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[18vh]"
       onMouseDown={() => done(null)}
     >
       <form
@@ -36,19 +36,19 @@ function Form() {
           if (value.trim()) done(value.trim());
         }}
         onKeyDown={(e) => e.key === "Escape" && done(null)}
-        className="animate-pop w-[min(440px,92vw)] rounded-xl border border-line bg-surface p-4 shadow-2xl"
+        className="animate-pop w-[min(440px,92vw)] dialog-card bg-surface p-4"
       >
-        <h2 className="text-sm font-semibold text-fg">{req.title}</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight text-fg">{req.title}</h2>
         <input
           ref={ref}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          className="mt-3 w-full rounded-md border border-line bg-bg px-3 py-2 font-mono text-fg outline-none focus:border-accent"
+          className="mt-3 w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
         />
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={() => done(null)}
           >
             {t("common.cancel")}

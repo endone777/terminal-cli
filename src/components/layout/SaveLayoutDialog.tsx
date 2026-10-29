@@ -1,15 +1,16 @@
 // "Save window layout": a name and an optional startup command for every pane.
 import { LayoutTemplate, Server, SquareTerminal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { formatError, useT } from "@/i18n";
 import { leaves } from "@/lib/panes";
 import { terminals } from "@/lib/terminals";
 import { useLayouts } from "@/stores/layouts";
 import { snapshot, tabTitle, useTabs } from "@/stores/tabs";
+import { useEscape } from "@/lib/escape";
 
 const field =
-  "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function SaveLayoutDialog() {
   const saving = useLayouts((s) => s.saving);
@@ -27,11 +28,7 @@ function Form() {
   const [error, setError] = useState<string | null>(null);
   const close = () => useLayouts.setState({ saving: false });
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscape(close);
 
   const save = async () => {
     try {
@@ -48,7 +45,7 @@ function Form() {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-[10vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center dialog-backdrop pt-[10vh]"
       onMouseDown={close}
     >
       <form
@@ -57,14 +54,16 @@ function Form() {
           e.preventDefault();
           void save();
         }}
-        className="animate-pop flex max-h-[78vh] w-[min(620px,94vw)] flex-col rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop flex max-h-[78vh] w-[min(620px,94vw)] flex-col dialog-card bg-surface p-5"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <LayoutTemplate size={18} />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-fg">{t("layouts.saveTitle")}</h2>
+            <h2 className="text-[15px] font-semibold tracking-tight text-fg">
+              {t("layouts.saveTitle")}
+            </h2>
             <p className="text-[11px] text-muted">{t("layouts.saveHint")}</p>
           </div>
         </div>
@@ -111,7 +110,7 @@ function Form() {
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={close}
           >
             {t("common.cancel")}

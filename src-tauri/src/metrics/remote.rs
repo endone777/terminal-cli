@@ -8,16 +8,18 @@ use russh::ChannelMsg;
 
 use super::{is_noise_fs, DiskUsage, MetricsEvent, ProcessInfo, Snapshot, TOP_PROCESSES};
 use crate::error::{other, Result};
-use crate::ssh::client::Connection;
+use crate::ssh::client::{ClosingChannel, Connection};
 
 /// Runs the sampling loop on `conn` until `emit` returns false or the channel ends.
+/// One exec channel serves the whole subscription; it is closed on the server
+/// whenever this returns or is cancelled (the subscriber's task is aborted).
 pub async fn stream(
     conn: &Connection,
     interval: Duration,
     procs: bool,
     emit: impl Fn(MetricsEvent) -> bool,
 ) -> Result<()> {
-    let mut channel = conn.handle.channel_open_session().await.map_err(other)?;
+    let mut channel = ClosingChannel::open(conn).await?;
     let secs = interval.as_secs().max(1) as u32;
     channel
         .exec(true, script(secs, procs))
@@ -48,7 +50,6 @@ pub async fn stream(
             };
             let unsupported = matches!(event, MetricsEvent::Unsupported { .. });
             if !emit(event) || unsupported {
-                let _ = channel.close().await;
                 return Ok(());
             }
         }
@@ -436,5 +437,81 @@ mod tests {
     fn no_proc_means_unsupported() {
         let mut p = RemoteParser::default();
         assert!(p.sample("@@STAT\n@@MEM\n@@END\n").is_none());
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::ssh::auth::{AuthMethod, Credentials};
+    use crate::ssh::client::{connect, exec, Target};
+    use crate::ssh::prompts::{PromptRequest, ScriptedPrompter};
+    use crate::ssh::test_server as ts;
+
+    async fn conn(srv: &ts::TestServer) -> Connection {
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: srv.port,
+            user: ts::USER.into(),
+            creds: Credentials {
+                method: AuthMethod::Password,
+                password: Some(ts::PASSWORD.into()),
+                ..Default::default()
+            },
+            jumps: vec![],
+            known_hosts: Some(ts::temp_dir().join("kh")),
+        };
+        let p = Arc::new(ScriptedPrompter {
+            answer: Box::new(|r| {
+                matches!(r, PromptRequest::HostKeyUnknown { .. }).then(|| "save".into())
+            }),
+        });
+        connect(&target, p).await.unwrap()
+    }
+
+    async fn wait_closed(srv: &ts::TestServer, n: usize) {
+        let start = std::time::Instant::now();
+        while srv.closed.lock().unwrap().len() < n {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "channel left open on the server"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopped_subscriptions_close_their_channel() {
+        let srv = ts::start(1, None).await;
+        let conn = Arc::new(conn(&srv).await);
+        for round in 1..=3 {
+            // As the metrics command does: a task per subscription, aborted
+            // on unsubscribe. (Without /proc the stream ends by itself after
+            // the first block; the channel must be closed either way.)
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let c = conn.clone();
+            let task = tokio::spawn(async move {
+                let _ = stream(&c, Duration::from_secs(1), false, move |e| {
+                    tx.send(matches!(e, MetricsEvent::Sample { .. })).is_ok()
+                })
+                .await;
+            });
+            tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .expect("no first block");
+            task.abort();
+            wait_closed(&srv, round).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn exec_timeout_closes_the_channel() {
+        let srv = ts::start(1, None).await;
+        let conn = conn(&srv).await;
+        let err = exec(&conn, "sleep 20", Duration::from_millis(300), 1024).await;
+        assert!(err.is_err());
+        wait_closed(&srv, 1).await;
     }
 }

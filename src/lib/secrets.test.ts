@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findSecrets, maskSecrets } from "./secrets";
+import { findSecrets, maskSecrets, maskTail } from "./secrets";
 
 const hidden = (line: string) => findSecrets(line).map((m) => line.slice(m.start, m.end));
 
@@ -44,5 +44,12 @@ describe("findSecrets", () => {
     expect(maskSecrets("MYSQL_PWD=s3cr3t mysql")).toBe("MYSQL_PWD=•••• mysql");
     expect(maskSecrets("export GITHUB_TOKEN=abc123def")).toBe("export GITHUB_TOKEN=••••");
     expect(maskSecrets("PATH=/usr/bin ls")).toBe("PATH=/usr/bin ls");
+  });
+});
+
+describe("maskTail", () => {
+  it("hides the part of a secret that falls in the tail", () => {
+    expect(maskTail("PGPASSWORD=", "hunter22secret psql -h db")).toBe("•••• psql -h db");
+    expect(maskTail("ls ", "-la")).toBe("-la");
   });
 });

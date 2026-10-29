@@ -28,11 +28,16 @@ pub enum DbTarget {
         #[serde(default)]
         database: Option<String>,
     },
+    /// Settings as typed (the host editor's "Test connection" checks the form, not
+    /// what is stored). With no password given, `saved_password_of` names the saved
+    /// host whose stored password to use.
     #[serde(rename_all = "camelCase")]
     Direct {
         #[serde(flatten)]
         options: ConnectOptions,
         ssh_host_id: Option<String>,
+        #[serde(default)]
+        saved_password_of: Option<String>,
     },
 }
 
@@ -113,7 +118,16 @@ pub async fn db_connect(
         DbTarget::Direct {
             options,
             ssh_host_id,
-        } => (options, ssh_host_id, None),
+            saved_password_of,
+        } => {
+            if let Some(saved) = saved_password_of.filter(|_| password.is_none()) {
+                if hosts.get(&saved)?.password_saved {
+                    unlock_vault(vault.inner().clone(), prompter.as_ref()).await?;
+                    password = secrets::get(&vault, &saved, SecretKind::Password);
+                }
+            }
+            (options, ssh_host_id, None)
+        }
     };
 
     let route = match ssh_host {
@@ -298,5 +312,54 @@ mod tests {
         let u = parse_url("postgres://u@[::1]:5433/x").unwrap();
         assert_eq!((u.host.as_str(), u.port), ("::1", 5433));
         assert!(parse_url("mysql://x").is_none());
+    }
+
+    #[test]
+    fn direct_target_reads_form_fields_and_saved_password_host() {
+        let t: DbTarget = serde_json::from_value(serde_json::json!({
+            "type": "direct",
+            "host": "db.local",
+            "port": 6543,
+            "user": "app",
+            "database": "shop",
+            "sslMode": "require",
+            "readOnly": true,
+            "sshHostId": null,
+            "savedPasswordOf": "h1",
+        }))
+        .unwrap();
+        match t {
+            DbTarget::Direct {
+                options,
+                ssh_host_id,
+                saved_password_of,
+            } => {
+                assert_eq!((options.host.as_str(), options.port), ("db.local", 6543));
+                assert_eq!(
+                    (options.user.as_str(), options.database.as_str()),
+                    ("app", "shop")
+                );
+                assert_eq!(options.ssl_mode, SslMode::Require);
+                assert!(options.read_only);
+                assert_eq!(
+                    (ssh_host_id, saved_password_of.as_deref()),
+                    (None, Some("h1"))
+                );
+            }
+            DbTarget::Host { .. } => panic!("expected a direct target"),
+        }
+        // Older callers omit the field.
+        let t: DbTarget = serde_json::from_value(serde_json::json!({
+            "type": "direct", "host": "x", "port": 5432, "user": "u", "database": "",
+            "sslMode": "prefer", "readOnly": false, "sshHostId": null,
+        }))
+        .unwrap();
+        assert!(matches!(
+            t,
+            DbTarget::Direct {
+                saved_password_of: None,
+                ..
+            }
+        ));
     }
 }

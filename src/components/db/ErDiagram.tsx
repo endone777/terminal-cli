@@ -1,10 +1,11 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { Download, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { formatError, useT } from "@/i18n";
 import { BOX_W, HEAD_H, layoutEr, ROW_H } from "@/lib/erLayout";
 import { ipc, type DbSchema } from "@/lib/ipc";
+import { useEscape } from "@/lib/escape";
 
 /** The schema's tables and relations; wheel zooms, dragging moves, click opens a table. */
 export function ErDiagram({
@@ -26,11 +27,7 @@ export function ErDiagram({
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const exportSvg = async () => {
     const el = svg.current;
@@ -62,12 +59,12 @@ export function ErDiagram({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center dialog-backdrop p-4"
       onMouseDown={onClose}
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="animate-pop flex h-[88vh] w-[95vw] flex-col overflow-hidden rounded-xl border border-line bg-term shadow-2xl"
+        className="animate-pop flex h-[88vh] w-[95vw] flex-col overflow-hidden dialog-card bg-term"
       >
         <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2 text-[12px]">
           <span className="font-semibold text-fg">{t("db.er.title")}</span>

@@ -55,12 +55,12 @@ export function TerminalPane({
       <PasswordOffer paneId={paneId} />
       {multi && (
         <div
-          className={`pointer-events-none absolute inset-0 border transition-colors ${active ? "border-accent/50" : "border-transparent"}`}
+          className={`pointer-events-none absolute inset-0 rounded-xl border transition-colors ${active ? "border-accent/60" : "border-transparent"}`}
         />
       )}
       {multi && !active && <div className="pointer-events-none absolute inset-0 bg-bg/15" />}
       {broadcast && (
-        <div className="pointer-events-none absolute inset-0 z-10 border-2 border-warn/70" />
+        <div className="pointer-events-none absolute inset-0 z-10 rounded-xl border-2 border-warn/70" />
       )}
       {logPath && (
         <button

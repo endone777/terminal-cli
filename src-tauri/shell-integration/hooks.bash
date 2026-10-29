@@ -23,17 +23,31 @@ if [ -z "${__orbit_loaded:-}" ] && [[ $- == *i* ]]; then
   __orbit_commands_key=
   __orbit_report_commands() {
     local key="$PATH:${#BASH_ALIASES[@]}"
+    # bash 3.2 (macOS) has no BASH_ALIASES: the alias list itself is the key.
+    ((BASH_VERSINFO[0] < 4)) && key="$PATH:$(alias -p)"
     [[ $key == "$__orbit_commands_key" ]] && return
     __orbit_commands_key=$key
-    local IFS=' '
-    local -a names
-    mapfile -t names < <(compgen -abk -A function)
-    printf '\e]6973;commands;%s\a' "${names[*]}"
+    # No mapfile: bash 3.2 lacks it.
+    local names
+    names=$(compgen -abk -A function)
+    printf '\e]6973;commands;%s\a' "${names//$'\n'/ }"
     printf '\e]6973;path;%s\a' "$PATH"
     # Alias definitions as name=value, separated by ␟ (U+241F; the terminal drops control characters in OSC).
-    local a
+    local a v q="'\\''"
     printf '\e]6973;aliases;'
-    for a in "${!BASH_ALIASES[@]}"; do printf '%s=%s␟' "$a" "${BASH_ALIASES[$a]//[$'\a\e']/}"; done
+    if ((BASH_VERSINFO[0] >= 4)); then
+      for a in "${!BASH_ALIASES[@]}"; do printf '%s=%s␟' "$a" "${BASH_ALIASES[$a]//[$'\a\e']/}"; done
+    else
+      # Lines of "alias name='value'", inner quotes written as '\''.
+      while IFS= read -r a; do
+        a=${a#alias }
+        v=${a#*=}
+        v=${v#\'}
+        v=${v%\'}
+        v=${v//"$q"/\'}
+        printf '%s=%s␟' "${a%%=*}" "${v//[$'\a\e']/}"
+      done < <(alias -p)
+    fi
     printf '\a'
   }
 

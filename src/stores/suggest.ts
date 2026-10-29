@@ -6,6 +6,8 @@ import type { Suggestion } from "@/suggest/engine";
 export interface PaneSuggest {
   items: Suggestion[];
   ghost: string | null;
+  /** The input the ghost continues (to hide secrets that span both). */
+  typed?: string;
   /** The ghost is a fix for the command that just failed. */
   correction?: CorrectionReason;
   selected: number;

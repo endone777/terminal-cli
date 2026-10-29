@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { create } from "zustand";
 
 import { useT } from "@/i18n";
@@ -8,6 +8,7 @@ import { formatRows, type CopyFormat } from "@/lib/db";
 import type { ParsedTable } from "@/lib/psqlTable";
 
 import { ResultGrid } from "./ResultGrid";
+import { useEscape } from "@/lib/escape";
 
 /** A table shown over the window (psql output read back from a terminal block). */
 export const useTableOverlay = create<{ title: string; table: ParsedTable | null }>(() => ({
@@ -19,13 +20,7 @@ export function TableOverlay() {
   const t = useT();
   const { title, table } = useTableOverlay();
   const [copied, setCopied] = useState<string | null>(null);
-  useEffect(() => {
-    if (!table) return;
-    const onKey = (e: KeyboardEvent) =>
-      e.key === "Escape" && useTableOverlay.setState({ table: null });
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [table]);
+  useEscape(() => useTableOverlay.setState({ table: null }), !!table);
   if (!table) return null;
   const close = () => useTableOverlay.setState({ table: null });
   const copyAs = async (f: CopyFormat) => {
@@ -35,12 +30,12 @@ export function TableOverlay() {
   };
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6"
+      className="fixed inset-0 z-40 flex items-center justify-center dialog-backdrop p-6"
       onMouseDown={close}
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="animate-pop flex h-[80vh] w-[min(1100px,95vw)] flex-col overflow-hidden rounded-xl border border-line bg-term shadow-2xl"
+        className="animate-pop flex h-[80vh] w-[min(1100px,95vw)] flex-col overflow-hidden dialog-card bg-term"
       >
         <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2 text-[12px]">
           <span className="min-w-0 flex-1 truncate font-mono text-fg">{title}</span>

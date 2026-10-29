@@ -7,7 +7,7 @@ import {
   Server,
   ShieldAlert,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { formatError, useT, type Key } from "@/i18n";
 import {
@@ -21,6 +21,8 @@ import {
 import { useVault } from "@/stores/vault";
 import { useTheme } from "@/stores/settings";
 import { hostLabel, useHosts } from "@/stores/hosts";
+import { useEscape } from "@/lib/escape";
+import { dbTestTarget } from "./dbTestTarget";
 
 const AUTH: { value: AuthMethod; label: Key }[] = [
   { value: "auto", label: "hosts.auth.auto" },
@@ -44,7 +46,7 @@ const SSL_MODES: { value: DbSslMode; label: Key }[] = [
 ];
 
 const field =
-  "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function HostEditor() {
   const editing = useHosts((s) => s.editing);
@@ -70,6 +72,9 @@ function Editor({ initial }: { initial: Partial<Host> }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const isNew = !initial.id;
+  // Live from the store: a vault reset meanwhile drops the saved password.
+  const stored = initial.id ? hosts.find((x) => x.id === initial.id) : undefined;
+  const passwordSaved = stored ? stored.passwordSaved : !!initial.passwordSaved;
 
   const set = <K extends keyof Host>(k: K, v: Host[K] | undefined) =>
     setH((p) => ({ ...p, [k]: v }));
@@ -105,22 +110,23 @@ function Editor({ initial }: { initial: Partial<Host> }) {
   };
 
   const testConnection = async () => {
+    if (test.busy) return;
     setTest({ busy: true });
     try {
-      const target =
-        !password && initial.id && initial.passwordSaved
-          ? ({ type: "host", hostId: initial.id } as const)
-          : ({
-              type: "direct",
-              host: h.host ?? "",
-              port: h.port ?? 5432,
-              user: h.user || "postgres",
-              database: opt.database ?? "",
-              sslMode: opt.sslMode ?? "prefer",
-              readOnly: !!opt.readOnly,
-              sshHostId: h.jumpHostId ?? null,
-            } as const);
-      const r = await ipc.dbConnect(target, password || null, false, () => {});
+      // Tests what the form shows now, unsaved edits included.
+      const { target, password: typed } = dbTestTarget(h, password, {
+        id: initial.id,
+        passwordSaved,
+        forgetPassword,
+      });
+      // The saved password sits in the vault: unlock it here, the backend can't ask.
+      if (target.type === "direct" && target.savedPasswordOf) {
+        await useVault.getState().ensureUnlocked();
+      }
+      const r = await ipc.dbConnect(target, typed, false, (e) => {
+        // Nothing here answers questions (a jump host's prompts): decline instead of hanging.
+        if (e.type === "prompt") void ipc.promptReply(e.id, null);
+      });
       void ipc.dbClose(r.id);
       setTest({
         busy: false,
@@ -143,11 +149,7 @@ function Editor({ initial }: { initial: Partial<Host> }) {
     });
   const close = () => useHosts.getState().edit(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscape(close);
 
   const folders = useHosts((s) => s.folders);
   const groups = [...new Set([...folders.map((f) => f.path), ...hosts.map((x) => x.group)])]
@@ -168,14 +170,25 @@ function Editor({ initial }: { initial: Partial<Host> }) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Enter in a field submits again while the first save is still running.
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
       const saved = await useHosts
         .getState()
         .save({ ...h, name: h.name?.trim() || h.host?.trim() });
+      // A retry after an error below updates this host instead of adding another.
+      setH((p) => ({ ...p, id: saved.id }));
       // Saving a password needs the vault: set it up or unlock it first.
-      if (password && (await useVault.getState().ensureUnlocked())) {
+      if (password) {
+        // A "forgot master password" reset in this dialog goes on to create a new
+        // vault and still resolves this request, so the typed password is kept.
+        if (!(await useVault.getState().ensureUnlocked())) {
+          await useHosts.getState().load();
+          setError(t("hosts.passwordNotSaved"));
+          return;
+        }
         await ipc.hostsSetSecret(saved.id, "password", password);
       } else if (forgetPassword) await ipc.hostsSetSecret(saved.id, "password", null);
       await useHosts.getState().load();
@@ -189,19 +202,19 @@ function Editor({ initial }: { initial: Partial<Host> }) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 py-[8vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto dialog-backdrop py-[8vh]"
       onMouseDown={close}
     >
       <form
         onSubmit={submit}
         onMouseDown={(e) => e.stopPropagation()}
-        className="animate-pop w-[min(520px,94vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop w-[min(520px,94vw)] dialog-card bg-surface p-5"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <kind.icon size={18} />
           </div>
-          <h2 className="text-sm font-semibold text-fg">
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">
             {isNew ? t("hosts.new") : t("hosts.editTitle", { name: hostLabel(initial as Host) })}
           </h2>
         </div>
@@ -384,7 +397,7 @@ function Editor({ initial }: { initial: Partial<Host> }) {
               label={t(vnc ? "hosts.field.vncPassword" : "hosts.field.password")}
               className="col-span-6"
             >
-              {initial.passwordSaved && !forgetPassword && !password ? (
+              {passwordSaved && !forgetPassword && !password ? (
                 <div className="flex items-center gap-2">
                   <span className="flex-1 text-muted">{t("hosts.field.passwordSaved")}</span>
                   <button
@@ -451,7 +464,7 @@ function Editor({ initial }: { initial: Partial<Host> }) {
           )}
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={close}
           >
             {t("common.cancel")}

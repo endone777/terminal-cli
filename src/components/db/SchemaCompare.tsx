@@ -7,6 +7,7 @@ import type { DbView } from "@/lib/db";
 import { ipc, type DbHostOptions, type DbSchema } from "@/lib/ipc";
 import { diffSchemas } from "@/lib/schemaDiff";
 import { hostLabel, useHosts } from "@/stores/hosts";
+import { useEscape } from "@/lib/escape";
 
 /** This database against another saved one: what differs, and the script to align it. */
 export function SchemaCompare({
@@ -38,11 +39,7 @@ export function SchemaCompare({
     setNeedPassword(false);
     setPassword("");
   }, [host]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const compare = async () => {
     if (!host) return;
@@ -72,15 +69,15 @@ export function SchemaCompare({
   };
 
   const field =
-    "rounded border border-line bg-bg px-2 py-1 text-[12px] text-fg outline-none focus:border-accent";
+    "rounded border border-line bg-bg px-2 py-1 text-[12px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center dialog-backdrop p-4"
       onMouseDown={onClose}
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="animate-pop flex max-h-[88vh] w-[min(980px,95vw)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+        className="animate-pop flex max-h-[88vh] w-[min(980px,95vw)] flex-col overflow-hidden dialog-card bg-surface"
       >
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[12.5px]">
           <span className="font-semibold text-fg">{t("db.cmp.title")}</span>

@@ -82,8 +82,8 @@ export function HostSidebar() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 items-center gap-1 pr-1.5 pl-3">
-        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
-          {t("hosts.title")}
+        <span className="text-[11px] text-muted tabular-nums">
+          {hosts.length > 0 && t("hosts.count", { n: hosts.length })}
         </span>
         <div className="flex-1" />
         <SmallButton title={t("hosts.new")} onClick={() => useHosts.getState().edit({})}>
@@ -104,7 +104,7 @@ export function HostSidebar() {
       </div>
 
       <div className="px-2 pb-2">
-        <div className="flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 transition focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/20">
           <Search size={13} className="text-muted" />
           <input
             value={query}
@@ -517,7 +517,7 @@ function HostRow({
         void dropInto(host.group, host, after).catch(onError);
       }}
       onDoubleClick={() => connectHost(host)}
-      className={`group relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-2/70 ${
+      className={`group relative flex cursor-default items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-surface-2/70 ${
         drop === "before"
           ? "before:absolute before:inset-x-1 before:top-0 before:h-0.5 before:bg-accent"
           : ""
@@ -526,7 +526,7 @@ function HostRow({
 ${t("hosts.dblClick")}`}
     >
       <span
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
         style={{
           background: `color-mix(in srgb, ${host.color ?? "var(--ui-accent)"} 18%, transparent)`,
         }}
@@ -581,17 +581,19 @@ export function KindIcon({ host, ...props }: { host: Host } & LucideProps) {
 function EmptyState({ onImport }: { onImport: () => void }) {
   const t = useT();
   return (
-    <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-      <Server size={28} className="text-muted/60" />
-      <p className="text-xs text-muted">{t("hosts.empty")}</p>
+    <div className="m-2 flex flex-col items-center gap-3 rounded-xl border border-dashed border-line px-4 py-8 text-center">
+      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/12 text-accent">
+        <Server size={22} />
+      </span>
+      <p className="text-xs leading-relaxed text-muted">{t("hosts.empty")}</p>
       <button
-        className="w-full rounded-md bg-accent px-3 py-1.5 font-medium text-bg hover:opacity-90"
+        className="w-full rounded-lg bg-accent px-3 py-1.5 font-medium text-bg transition hover:opacity-90"
         onClick={() => useHosts.getState().edit({})}
       >
         {t("hosts.add")}
       </button>
       <button
-        className="w-full rounded-md border border-line px-3 py-1.5 text-fg hover:bg-surface-2"
+        className="w-full rounded-lg border border-line px-3 py-1.5 text-fg transition hover:bg-surface-2"
         onClick={onImport}
       >
         {t("hosts.import")}
@@ -605,7 +607,7 @@ function SmallButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
     <button
       {...props}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="flex h-6 w-6 items-center justify-center rounded text-muted transition hover:bg-surface-2 hover:text-fg"
+      className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-surface-2 hover:text-fg"
     />
   );
 }

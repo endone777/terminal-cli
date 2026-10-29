@@ -35,7 +35,7 @@ export function ChartView({ result }: { result: DbQueryResult }) {
   const step = (W - pad.l - pad.r) / Math.max(1, points.length);
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => min + span * f);
   const select =
-    "rounded border border-line bg-bg px-1.5 py-0.5 text-[11.5px] text-fg outline-none focus:border-accent";
+    "rounded border border-line bg-bg px-1.5 py-0.5 text-[11.5px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
   if (y < 0) return <p className="p-4 text-[12px] text-muted">{t("db.chart.noNumbers")}</p>;
   return (

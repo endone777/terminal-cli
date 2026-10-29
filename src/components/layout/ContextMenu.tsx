@@ -33,7 +33,7 @@ export function ContextMenu({
   const left = Math.min(menu.x, window.innerWidth - 220);
   return (
     <div
-      className="animate-pop fixed z-50 min-w-[200px] rounded-lg border border-line bg-surface p-1 shadow-2xl"
+      className="animate-pop dialog-card fixed z-50 min-w-[200px] rounded-xl bg-surface/95 p-1 backdrop-blur-xl"
       style={{ top, left }}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -42,7 +42,7 @@ export function ContextMenu({
           <button
             key={i}
             disabled={it.disabled}
-            className={`flex w-full items-center gap-6 rounded-md px-3 py-1.5 text-left text-[12px] hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent ${it.danger ? "text-bad" : "text-fg"}`}
+            className={`flex w-full items-center gap-6 rounded-lg px-3 py-1.5 text-left text-[12px] hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent ${it.danger ? "text-bad" : "text-fg"}`}
             onClick={() => {
               onClose();
               it.run();

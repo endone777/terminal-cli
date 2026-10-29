@@ -42,6 +42,8 @@ export function KeysPage() {
       e.stopPropagation();
       if (e.key === "Escape") return setRecording(null);
       if (MODIFIERS.has(e.key)) return;
+      // A bare key (Backspace, a letter) would stop reaching the terminal; F-keys are fine.
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d{1,2}$/.test(e.key)) return;
       const combo = eventCombo(e);
       const clash = conflicts(combo, recording);
       setRecording(null);
@@ -66,7 +68,7 @@ export function KeysPage() {
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-2 rounded-md border border-line bg-bg px-2">
+      <div className="mb-3 flex items-center gap-2 rounded-lg border border-line bg-bg px-2">
         <Search size={13} className="text-muted" />
         <input
           value={query}

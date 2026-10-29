@@ -20,28 +20,35 @@ export function ChmodDialog({
   onDone: (mode: number | null) => void;
 }) {
   const t = useT();
+  // setuid / setgid / sticky have no checkboxes but must survive a save.
+  const [special, setSpecial] = useState(mode & 0o7000);
   const [m, setM] = useState(mode & 0o777);
-  const [octal, setOctal] = useState((mode & 0o777).toString(8).padStart(3, "0"));
+  const show = (perm: number, sp: number) =>
+    sp ? (sp | perm).toString(8).padStart(4, "0") : perm.toString(8).padStart(3, "0");
+  const [octal, setOctal] = useState(show(mode & 0o777, mode & 0o7000));
+  const valid = /^[0-7]{3,4}$/.test(octal);
   const update = (next: number) => {
     setM(next);
-    setOctal(next.toString(8).padStart(3, "0"));
+    setOctal(show(next, special));
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[16vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[16vh]"
       onMouseDown={() => onDone(null)}
     >
       <form
         onMouseDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onDone(m);
+          if (valid) onDone(special | m);
         }}
         onKeyDown={(e) => e.key === "Escape" && onDone(null)}
-        className="animate-pop w-[min(380px,92vw)] rounded-xl border border-line bg-surface p-4 shadow-2xl"
+        className="animate-pop w-[min(380px,92vw)] dialog-card bg-surface p-4"
       >
-        <h2 className="text-sm font-semibold text-fg">{t("files.chmodTitle", { name })}</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight text-fg">
+          {t("files.chmodTitle", { name })}
+        </h2>
         <table className="mt-3 w-full text-xs">
           <thead className="text-muted">
             <tr>
@@ -81,22 +88,27 @@ export function ChmodDialog({
             value={octal}
             onChange={(e) => {
               setOctal(e.target.value);
-              if (/^[0-7]{3}$/.test(e.target.value)) setM(parseInt(e.target.value, 8));
+              if (/^[0-7]{3,4}$/.test(e.target.value)) {
+                const n = parseInt(e.target.value, 8);
+                setM(n & 0o777);
+                setSpecial(n & 0o7000);
+              }
             }}
-            className="w-16 rounded-md border border-line bg-bg px-2 py-1 font-mono text-fg outline-none focus:border-accent"
+            className={`w-16 rounded-lg border ${valid ? "border-line" : "border-bad"} bg-bg px-2 py-1 font-mono text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20`}
           />
         </label>
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={() => onDone(null)}
           >
             {t("common.cancel")}
           </button>
           <button
             type="submit"
-            className="rounded-md bg-accent px-3 py-1.5 font-medium text-bg hover:opacity-90"
+            disabled={!valid}
+            className="rounded-lg bg-accent px-3 py-1.5 font-medium text-bg hover:opacity-90 disabled:opacity-40"
           >
             {t("common.save")}
           </button>

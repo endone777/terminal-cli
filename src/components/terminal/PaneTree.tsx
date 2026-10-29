@@ -20,12 +20,16 @@ export function PaneTree({
   multi: boolean;
 }) {
   if (node.kind === "leaf")
-    return vncViews.get(node.id) ? (
-      <VncPane paneId={node.id} tabId={tabId} />
-    ) : dbViews.get(node.id) ? (
-      <DbPane paneId={node.id} tabId={tabId} />
-    ) : (
-      <TerminalPane paneId={node.id} tabId={tabId} multi={multi} />
+    return (
+      <div className="panel-card relative h-full w-full bg-term">
+        {vncViews.get(node.id) ? (
+          <VncPane paneId={node.id} tabId={tabId} />
+        ) : dbViews.get(node.id) ? (
+          <DbPane paneId={node.id} tabId={tabId} />
+        ) : (
+          <TerminalPane paneId={node.id} tabId={tabId} multi={multi} />
+        )}
+      </div>
     );
   const row = node.dir === "row";
   return (
@@ -70,11 +74,11 @@ function Divider({ tabId, splitId, row }: { tabId: string; splitId: string; row:
       ref={ref}
       onPointerDown={onPointerDown}
       onDoubleClick={() => useTabs.getState().resizeSplit(tabId, splitId, 0.5)}
-      className={`group relative shrink-0 bg-line ${row ? "w-px cursor-col-resize" : "h-px cursor-row-resize"}`}
+      className={`group relative flex shrink-0 items-center justify-center ${row ? "w-1.5 cursor-col-resize" : "h-1.5 cursor-row-resize"}`}
     >
-      {/* Wider invisible hit area. */}
+      {/* The gap between cards; a grip shows on hover. */}
       <div
-        className={`absolute z-10 ${row ? "inset-y-0 -left-1 -right-1" : "inset-x-0 -top-1 -bottom-1"} group-hover:bg-accent/40 transition-colors`}
+        className={`rounded-full transition-colors group-hover:bg-accent/70 ${row ? "h-10 w-0.5" : "h-0.5 w-10"}`}
       />
     </div>
   );

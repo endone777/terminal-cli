@@ -1,6 +1,8 @@
 // Tiny i18n: typed dictionaries, `{param}` placeholders and plural forms.
 import { create } from "zustand";
 
+import { macShortcuts } from "@/lib/keymap";
+
 import en from "./en";
 import ru from "./ru";
 
@@ -39,7 +41,7 @@ export function t(key: Key, params?: Record<string, string | number>): string {
     const rule = new Intl.PluralRules(locale).select(Number(params?.n ?? 0));
     entry = entry[rule] ?? entry.other ?? Object.values(entry)[0] ?? key;
   }
-  return entry.replace(/\{(\w+)\}/g, (m, k: string) =>
+  return macShortcuts(entry).replace(/\{(\w+)\}/g, (m, k: string) =>
     params && k in params ? String(params[k]) : m,
   );
 }

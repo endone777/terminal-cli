@@ -5,6 +5,7 @@ import { useT } from "@/i18n";
 import { terminals } from "@/lib/terminals";
 import { useVault } from "@/stores/vault";
 import { useUi, type PendingPrompt } from "@/stores/ui";
+import { useEscape } from "@/lib/escape";
 
 /** Shows the oldest pending connection question. */
 export function PromptDialog() {
@@ -13,12 +14,12 @@ export function PromptDialog() {
   return <PromptView key={prompt.key} prompt={prompt} />;
 }
 
-const btn = "rounded-md px-3 py-1.5 transition";
+const btn = "rounded-lg px-3 py-1.5 transition";
 const primary = `${btn} bg-accent font-medium text-bg hover:opacity-90`;
 const secondary = `${btn} text-muted hover:bg-surface-2 hover:text-fg`;
 const danger = `${btn} bg-bad font-medium text-white hover:opacity-90`;
 const field =
-  "w-full rounded-md border border-line bg-bg px-3 py-2 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 function PromptView({ prompt }: { prompt: PendingPrompt }) {
   const t = useT();
@@ -42,16 +43,7 @@ function PromptView({ prompt }: { prompt: PendingPrompt }) {
     (firstInput.current ?? firstButton.current)?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        cancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscape(cancel);
 
   const secretForm = (label: string, icon: React.ReactNode, detail: string) => (
     <form
@@ -213,11 +205,14 @@ function PromptView({ prompt }: { prompt: PendingPrompt }) {
           <p className="mt-3 text-fg/90">{t("prompt.hostKeyChangedText", { line: r.line })}</p>
           <Fingerprint algorithm={r.algorithm} fingerprint={r.fingerprint} />
           <Buttons>
-            <button className={danger} onClick={() => reply("once")}>
+            <button ref={firstButton} className={secondary} onClick={cancel}>
+              {t("common.cancel")}
+            </button>
+            <button className={secondary} onClick={() => reply("once")}>
               {t("prompt.connectAnyway")}
             </button>
-            <button ref={firstButton} className={primary} onClick={cancel}>
-              {t("common.cancel")}
+            <button className={danger} onClick={() => reply("replace")}>
+              {t("prompt.replaceKey")}
             </button>
           </Buttons>
         </>
@@ -226,10 +221,8 @@ function PromptView({ prompt }: { prompt: PendingPrompt }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[14vh]">
-      <div className="animate-pop w-[min(480px,92vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl">
-        {body}
-      </div>
+    <div className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[14vh]">
+      <div className="animate-pop w-[min(480px,92vw)] dialog-card bg-surface p-5">{body}</div>
     </div>
   );
 }
@@ -249,7 +242,7 @@ function Header({
         {icon}
       </div>
       <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-fg">{title}</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
         <p className="truncate text-xs text-muted">{subtitle}</p>
       </div>
     </div>

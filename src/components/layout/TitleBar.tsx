@@ -1,8 +1,19 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ChevronDown, Copy, Minus, PanelLeft, Plus, Server, Square, X } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  Minus,
+  PanelLeft,
+  Plus,
+  Server,
+  Square,
+  SquareTerminal,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
+import { shortcutLabel } from "@/lib/actions";
 import { inTauri } from "@/lib/ipc";
 import { leaves } from "@/lib/panes";
 import { isMac } from "@/lib/platform";
@@ -64,12 +75,16 @@ export function TitleBar() {
       data-drag
       onMouseDown={onDragAreaMouseDown}
       onDoubleClick={onDragAreaDoubleClick}
-      className="ui-chrome flex h-10 shrink-0 items-stretch gap-1 border-b border-line bg-surface pr-0"
+      className="ui-chrome flex h-11 shrink-0 items-center gap-1.5 pr-0"
       style={{ paddingLeft: isMac && !wsl ? 78 : 8 }}
     >
       {!isMac && <Logo />}
       <SidebarToggle />
-      <nav ref={nav} data-drag className="flex min-w-0 items-end gap-0.5 overflow-x-auto pt-1.5">
+      <nav
+        ref={nav}
+        data-drag
+        className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+      >
         {tabs.map((tab, i) => (
           <TabItem
             key={tab.id}
@@ -81,16 +96,23 @@ export function TitleBar() {
           />
         ))}
       </nav>
-      <div className="flex items-center gap-0.5 self-center">
-        <IconButton title={t("title.newTab")} onClick={() => newTab()}>
+      {/* New tab and its shell picker, one split button. */}
+      <div className="flex h-8 shrink-0 items-center rounded-[10px] text-muted ring-1 ring-line/70">
+        <button
+          title={t("title.newTab", { key: shortcutLabel("tab.new") })}
+          onClick={() => newTab()}
+          className="flex h-full w-8 items-center justify-center rounded-l-[10px] transition hover:bg-surface-2 hover:text-fg"
+        >
           <Plus size={15} />
-        </IconButton>
-        <IconButton
+        </button>
+        <span className="h-3.5 w-px bg-line" />
+        <button
           title={t("title.chooseShell")}
           onClick={() => useUi.getState().openPalette("shells")}
+          className="flex h-full w-5 items-center justify-center rounded-r-[10px] transition hover:bg-surface-2 hover:text-fg"
         >
-          <ChevronDown size={14} />
-        </IconButton>
+          <ChevronDown size={13} />
+        </button>
       </div>
       <div data-drag className="flex-1" />
       {!native && inTauri && <WindowControls />}
@@ -164,24 +186,26 @@ function TabItem({
         }
       }}
       onDoubleClick={() => useUi.getState().setRenamingTab(tab.id)}
-      title={`${title}${index < 9 ? `  (Ctrl+Alt+${index + 1})` : ""}`}
+      title={`${title}${index < 9 ? `  (${shortcutLabel(`tab.goto${index + 1}`)})` : ""}`}
       className={[
-        "animate-tab-in group relative flex h-full max-w-[220px] min-w-[120px] cursor-default items-center gap-2 rounded-t-lg pr-1.5 pl-3 transition-colors",
-        active ? "bg-term text-fg" : "text-muted hover:bg-surface-2/60 hover:text-fg",
+        "animate-tab-in group relative flex h-8 max-w-[240px] min-w-[140px] shrink-0 cursor-default items-center gap-2 rounded-[10px] pr-1 pl-2.5 transition-colors",
+        active
+          ? "bg-accent/15 text-fg ring-1 ring-accent/40"
+          : "text-muted hover:bg-surface-2/70 hover:text-fg",
         dropTarget ? "ring-1 ring-accent" : "",
         dragging ? "opacity-60" : "",
       ].join(" ")}
     >
-      {active && <span className="absolute inset-x-3 top-0 h-0.5 rounded-full bg-accent" />}
       {ssh ? (
         <Server
-          size={12}
+          size={14}
           className={`shrink-0 ${busy ? "text-accent-2" : ""}`}
           style={busy ? undefined : { color: ssh.color ?? "var(--ui-accent)" }}
         />
       ) : (
-        <span
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${busy ? "bg-accent-2" : active ? "bg-ok" : "bg-muted/50"}`}
+        <SquareTerminal
+          size={14}
+          className={`shrink-0 ${busy ? "text-accent-2" : active ? "text-accent" : ""}`}
         />
       )}
       {renaming ? (
@@ -212,7 +236,7 @@ function TabItem({
       <button
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => useTabs.getState().closeTab(tab.id)}
-        className="ml-auto rounded p-0.5 opacity-0 transition group-hover:opacity-100 hover:bg-surface-2"
+        className={`ml-auto rounded p-0.5 transition group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-2 ${active ? "opacity-60" : "opacity-0"}`}
         aria-label={t("title.closeTab")}
       >
         <X size={13} />
@@ -259,15 +283,6 @@ function SidebarToggle() {
         <PanelLeft size={15} />
       </button>
     </div>
-  );
-}
-
-function IconButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      {...props}
-      className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition hover:bg-surface-2 hover:text-fg"
-    />
   );
 }
 

@@ -18,8 +18,11 @@ import { BlockList, type BlockPart } from "@/lib/blocks";
 import { RemoteIntegration } from "@/lib/remoteIntegration";
 import { SecretMasker } from "@/lib/secretMask";
 import { SessionLog } from "@/lib/sessionLog";
+import { dropSecretHistory } from "@/lib/historySecrets";
 import { promptUser, setOffer, typeSavedPassword, usePasswordOffers } from "@/lib/sudoPrompt";
-import { controlChar } from "@/lib/keymap";
+import { controlChar, layoutHint, optionIsMeta } from "@/lib/keymap";
+import { isMac } from "@/lib/platform";
+import { pastePlan } from "@/lib/paste";
 import { hasSecret } from "@/lib/secrets";
 import type { VncOptions } from "@/lib/vnc";
 import type { DbOptions } from "@/lib/db";
@@ -88,6 +91,9 @@ export interface CreateOptions {
   db?: DbOptions;
 }
 
+/** The active Latin layout looked non-US the last time a key told (see `layoutHint`). */
+let nonUsLayout = false;
+
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const keysHint = (enter: string) =>
   `\x1b[1mEnter\x1b[0m ${enter} · \x1b[1mEsc\x1b[0m ${t("term.close")}\r\n`;
@@ -110,6 +116,8 @@ export class TermInstance {
   private pressedAt: { x: number; y: number } | null = null;
   /** The current key went down in this terminal (see the key handler). */
   private ownKeyDown = false;
+  /** The right Option key is held (Option key mode "left"). */
+  private rightOption = false;
   shellId?: string;
   shellName?: string;
   readonly ssh?: SshOptions;
@@ -205,7 +213,26 @@ export class TermInstance {
       // the search bar) leaves the keypress to the terminal; never send it.
       if (e.type === "keypress" && !this.ownKeyDown) return false;
       this.ownKeyDown = e.type === "keydown";
+      // macOS sends Caps Lock going off as a keyup alone; the suggestions use it.
+      if (e.type === "keyup" && e.key === "CapsLock" && this.sessionId) {
+        return !this.suggest.handleKey(e);
+      }
+      if (e.code === "AltRight" || e.code === "AltLeft")
+        this.rightOption = e.type === "keydown" && e.code === "AltRight";
       if (e.type !== "keydown") return true;
+      const hint = layoutHint(e);
+      if (hint !== null) nonUsLayout = hint;
+      // macOS Option: Meta or the layout's character, decided per key. xterm
+      // reads the option on this keydown and on the keypress that follows.
+      if (isMac && e.altKey && !e.ctrlKey && !e.metaKey) {
+        const meta = optionIsMeta(
+          e,
+          registry.config.terminal.optionKey,
+          this.rightOption,
+          nonUsLayout,
+        );
+        if (this.term.options.macOptionIsMeta !== meta) this.term.options.macOptionIsMeta = meta;
+      }
       // Shift+Enter: a new line inside the command (quoted-insert of a newline in bash/zsh).
       if (
         e.key === "Enter" &&
@@ -281,7 +308,10 @@ export class TermInstance {
     });
     this.el.addEventListener("focusin", () => registry.hooks?.onFocus(paneId));
     // Keys released elsewhere (in a dialog that took focus) never reach us.
-    this.el.addEventListener("focusout", () => (this.ownKeyDown = false));
+    this.el.addEventListener("focusout", () => {
+      this.ownKeyDown = false;
+      this.rightOption = false;
+    });
     this.term.onBell(() => registry.hooks?.onBell(paneId));
     // Right click: context menu, paste, or the browser default ("none").
     this.el.addEventListener("contextmenu", (e) => {
@@ -358,6 +388,7 @@ export class TermInstance {
     if (this.starting) return;
     this.starting = true;
     this.exited = false;
+    this.suggest.tracker.resetSession();
     try {
       await this.spawn();
     } finally {
@@ -735,14 +766,18 @@ export class TermInstance {
   /** Pastes text as typed input; false if the user declined the multi-line paste. */
   async paste(text: string, confirm = true): Promise<boolean> {
     if (!text) return false;
-    const multiline = /\r|\n/.test(text.trimEnd());
-    if (confirm && multiline && this.registry.config.terminal.confirmMultilinePaste) {
-      const ok = (await this.registry.hooks?.confirmPaste(text)) ?? true;
+    const plan = pastePlan(text, {
+      bracketed: this.term.modes.bracketedPasteMode,
+      atPrompt: this.atPrompt(),
+      confirm: confirm && this.registry.config.terminal.confirmMultilinePaste,
+    });
+    if (plan.confirm) {
+      const ok = (await this.registry.hooks?.confirmPaste(plan.text)) ?? true;
       this.focus();
       if (!ok) return false;
     }
     // xterm.paste applies bracketed-paste mode and newline normalization.
-    this.term.paste(text);
+    this.term.paste(plan.text);
     return true;
   }
 
@@ -760,6 +795,11 @@ export class TermInstance {
       return true;
     }
     if (mod && !e.altKey && e.key.toLowerCase() === "c" && !this.term.hasSelection()) {
+      // A running command: Ctrl+C interrupts it (Cmd+C still copies on macOS).
+      if (e.ctrlKey && this.suggest.tracker.state === "running") {
+        this.blocks.clearSelection();
+        return false;
+      }
       this.copyBlocks("all");
       return true;
     }
@@ -875,7 +915,12 @@ export class TerminalRegistry {
   importRemoteHistory(sessionId: string | null, scope: string) {
     if (!sessionId || this.importedScopes.has(scope)) return;
     this.importedScopes.add(scope);
-    void ipc.historyImportRemote(sessionId, scope).catch(() => this.importedScopes.delete(scope));
+    void ipc
+      .historyImportRemote(sessionId, scope)
+      .then(async () => {
+        if (this.config.terminal.hideSecrets) await dropSecretHistory(scope);
+      })
+      .catch(() => this.importedScopes.delete(scope));
   }
   hooks: TerminalHooks | null = null;
   config!: Config;

@@ -29,7 +29,10 @@ pub struct SpawnOptions {
 pub struct LocalPty {
     pid: Option<u32>,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// Input queue of the writer thread: a program that does not read its
+    /// input fills the PTY buffer, and the write then blocks that thread
+    /// only, not the caller (which holds the session list lock).
+    input: mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -76,6 +79,11 @@ impl LocalPty {
         let killer = child.clone_killer();
         let pid = child.process_id();
 
+        let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        thread::Builder::new()
+            .name("pty-writer".into())
+            .spawn(move || write_loop(writer, input_rx))?;
+
         let (tx, rx) = mpsc::channel::<Event>();
 
         let data_tx = tx.clone();
@@ -109,9 +117,23 @@ impl LocalPty {
         Ok(Self {
             pid,
             master: pty.master,
-            writer,
+            input,
             killer,
         })
+    }
+}
+
+/// Writes queued input in order until the session is dropped (the queue
+/// closes) or the PTY stops accepting it.
+fn write_loop(mut writer: impl Write, input: mpsc::Receiver<Vec<u8>>) {
+    for chunk in input {
+        if writer
+            .write_all(&chunk)
+            .and_then(|_| writer.flush())
+            .is_err()
+        {
+            break;
+        }
     }
 }
 
@@ -163,9 +185,9 @@ fn batch_loop(
 
 impl Session for LocalPty {
     fn write(&mut self, data: &[u8]) -> Result<()> {
-        self.writer.write_all(data)?;
-        self.writer.flush()?;
-        Ok(())
+        self.input
+            .send(data.to_vec())
+            .map_err(|_| other("session closed"))
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
@@ -197,5 +219,106 @@ impl Session for LocalPty {
             let _ = self.pid;
             None
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    type Output = Arc<Mutex<Vec<u8>>>;
+
+    fn spawn(command: &str, args: &[&str]) -> (LocalPty, Output, mpsc::Receiver<Option<u32>>) {
+        let profile = ShellProfile {
+            id: "test".into(),
+            name: "test".into(),
+            command: command.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: Vec::new(),
+        };
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let o2 = out.clone();
+        let (tx, rx) = mpsc::channel();
+        let pty = LocalPty::spawn(
+            SpawnOptions {
+                profile,
+                cwd: None,
+                cols: 80,
+                rows: 24,
+            },
+            move |b| o2.lock().unwrap().extend(b),
+            move |c| {
+                let _ = tx.send(c);
+            },
+        )
+        .unwrap();
+        (pty, out, rx)
+    }
+
+    #[test]
+    fn write_loop_keeps_order() {
+        let (tx, rx) = mpsc::channel();
+        for i in 0..100 {
+            tx.send(format!("{i},").into_bytes()).unwrap();
+        }
+        drop(tx);
+        let mut out = Vec::new();
+        write_loop(&mut out, rx);
+        let want: String = (0..100).map(|i| format!("{i},")).collect();
+        assert_eq!(String::from_utf8(out).unwrap(), want);
+    }
+
+    #[test]
+    fn write_does_not_block_when_the_program_does_not_read() {
+        // `sleep` never reads its input: the PTY buffer fills after a few KiB.
+        let (mut pty, _, exited) = spawn("/bin/sleep", &["30"]);
+        let chunk = vec![b'x'; 64 * 1024];
+        let start = Instant::now();
+        for _ in 0..64 {
+            pty.write(&chunk).unwrap();
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        pty.kill().unwrap();
+        exited.recv_timeout(Duration::from_secs(10)).unwrap();
+        // Once the program is gone the blocked write fails and the writer
+        // thread ends instead of hanging on with the queued input.
+        let start = Instant::now();
+        while pty.write(b"x").is_ok() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "writer still running"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn input_arrives_in_order() {
+        // No echo, so the output is exactly what `cat` read.
+        let (mut pty, out, exited) = spawn("/bin/sh", &["-c", "stty -echo; echo ready; cat"]);
+        let start = Instant::now();
+        while !String::from_utf8_lossy(&out.lock().unwrap()).contains("ready") {
+            assert!(start.elapsed() < Duration::from_secs(10), "no prompt");
+            thread::sleep(Duration::from_millis(20));
+        }
+        for i in 0..200 {
+            pty.write(format!("line{i}\n").as_bytes()).unwrap();
+        }
+        // ^D on an empty line ends `cat`.
+        pty.write(b"\x04").unwrap();
+        exited.recv_timeout(Duration::from_secs(10)).unwrap();
+        let text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+        let lines: Vec<&str> = text
+            .split(['\r', '\n'])
+            .filter(|l| l.starts_with("line"))
+            .collect();
+        let want: Vec<String> = (0..200).map(|i| format!("line{i}")).collect();
+        assert_eq!(lines, want);
     }
 }

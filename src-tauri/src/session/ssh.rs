@@ -32,7 +32,7 @@ pub struct ShellCallbacks {
 
 impl SshShell {
     pub async fn open(conn: Connection, cols: u16, rows: u16, cb: ShellCallbacks) -> Result<Self> {
-        let mut channel = conn.handle.channel_open_session().await.map_err(other)?;
+        let channel = conn.handle.channel_open_session().await.map_err(other)?;
         channel
             .request_pty(false, "xterm-256color", cols.into(), rows.into(), 0, 0, &[])
             .await
@@ -63,6 +63,34 @@ impl SshShell {
             }
         });
 
+        // Input goes out on its own task: a write waiting for the server's
+        // window must not stop output from being read. (If it did, a large
+        // paste echoed back would fill russh's channel buffer, stall the
+        // connection, and the window update the write waits for would never
+        // be read.)
+        let (mut reader, writer) = channel.split();
+        let (closed_tx, mut closed_rx) = tokio::sync::oneshot::channel::<bool>();
+        let input = tokio::spawn(async move {
+            // True when we closed the channel, false when sending failed.
+            let by_us = loop {
+                match rx.recv().await {
+                    Some(Cmd::Data(d)) => {
+                        if writer.data_bytes(d).await.is_err() {
+                            break false;
+                        }
+                    }
+                    Some(Cmd::Resize(c, r)) => {
+                        let _ = writer.window_change(c.into(), r.into(), 0, 0).await;
+                    }
+                    Some(Cmd::Close) | None => {
+                        let _ = writer.close().await;
+                        break true;
+                    }
+                }
+            };
+            let _ = closed_tx.send(by_us);
+        });
+
         let on_data = cb.on_data;
         let on_exit = cb.on_exit;
         tokio::spawn(async move {
@@ -71,22 +99,11 @@ impl SshShell {
             let mut closed_by_us = false;
             loop {
                 tokio::select! {
-                    cmd = rx.recv() => match cmd {
-                        Some(Cmd::Data(d)) => {
-                            if channel.data_bytes(d).await.is_err() {
-                                break;
-                            }
-                        }
-                        Some(Cmd::Resize(c, r)) => {
-                            let _ = channel.window_change(c.into(), r.into(), 0, 0).await;
-                        }
-                        Some(Cmd::Close) | None => {
-                            closed_by_us = true;
-                            let _ = channel.close().await;
-                            break;
-                        }
-                    },
-                    msg = channel.wait() => match msg {
+                    by_us = &mut closed_rx => {
+                        closed_by_us = by_us.unwrap_or(false);
+                        break;
+                    }
+                    msg = reader.wait() => match msg {
                         Some(ChannelMsg::Data { data }) => on_data(data.to_vec()),
                         Some(ChannelMsg::ExtendedData { data, .. }) => on_data(data.to_vec()),
                         Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
@@ -102,6 +119,7 @@ impl SshShell {
                     },
                 }
             }
+            input.abort();
             pinger.abort();
             if code.is_none() && reason.is_none() && !closed_by_us {
                 reason = Some(if conn.handle.is_closed() {
@@ -144,5 +162,77 @@ impl Session for SshShell {
 
     fn ssh_connection(&self) -> Option<Arc<Connection>> {
         Some(self.conn.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::session::Session;
+    use crate::ssh::auth::{AuthMethod, Credentials};
+    use crate::ssh::client::{connect, Target};
+    use crate::ssh::prompts::{PromptRequest, ScriptedPrompter};
+    use crate::ssh::test_server as ts;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn large_paste_keeps_output_flowing() {
+        let srv = ts::start(1, None).await;
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: srv.port,
+            user: ts::USER.into(),
+            creds: Credentials {
+                method: AuthMethod::Password,
+                password: Some(ts::PASSWORD.into()),
+                ..Default::default()
+            },
+            jumps: vec![],
+            known_hosts: Some(ts::temp_dir().join("kh")),
+        };
+        let p = Arc::new(ScriptedPrompter {
+            answer: Box::new(|r| {
+                matches!(r, PromptRequest::HostKeyUnknown { .. }).then(|| "save".into())
+            }),
+        });
+        let conn = connect(&target, p).await.unwrap();
+
+        let (data_tx, mut data_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let mut shell = SshShell::open(
+            conn,
+            80,
+            24,
+            ShellCallbacks {
+                on_data: Box::new(move |b| {
+                    let _ = data_tx.send(b);
+                }),
+                on_latency: Box::new(|_| {}),
+                on_exit: Box::new(|_, _| {}),
+            },
+        )
+        .await
+        .unwrap();
+
+        // The server echoes everything back: far more than the channel
+        // windows and russh's buffers hold, so reading must go on while
+        // the writes wait for window space.
+        let chunk = vec![b'x'; 32 * 1024];
+        let total = 256 * chunk.len();
+        let start = Instant::now();
+        for _ in 0..256 {
+            shell.write(&chunk).unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_secs(1), "write blocked");
+        let mut seen = 0usize;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while seen < total {
+                let b = data_rx.recv().await.expect("shell ended");
+                seen += b.iter().filter(|&&c| c == b'x').count();
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("echo stalled at {seen} of {total}"));
+        shell.kill().unwrap();
     }
 }

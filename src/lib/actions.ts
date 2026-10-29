@@ -1,7 +1,7 @@
 import { hasKey, t } from "@/i18n";
 import { isMac } from "@/lib/platform";
 import { ipc } from "@/lib/ipc";
-import { eventCombo, normalizeCombo } from "@/lib/keymap";
+import { comboLabel, defaultPasteKeys, eventCombo, normalizeCombo } from "@/lib/keymap";
 import { terminals } from "@/lib/terminals";
 import { useHosts } from "@/stores/hosts";
 import { useMetrics } from "@/stores/metrics";
@@ -263,12 +263,13 @@ export const actions: Action[] = [
   {
     id: "tab.new",
     group: "Tabs",
-    keys: ["Mod+Shift+T"],
+    keys: isMac ? ["Meta+T", "Mod+Shift+T"] : ["Mod+Shift+T"],
     run: () => useTabs.getState().newTab(),
   },
   {
     id: "tab.close",
     group: "Tabs",
+    keys: isMac ? ["Meta+W"] : [],
     run: () => {
       const id = useTabs.getState().activeTabId;
       if (id) useTabs.getState().closeTab(id);
@@ -321,13 +322,13 @@ export const actions: Action[] = [
   {
     id: "pane.splitRight",
     group: "Panes",
-    keys: ["Alt+Shift+="],
+    keys: isMac ? ["Meta+D", "Alt+Shift+="] : ["Alt+Shift+="],
     run: () => useTabs.getState().split("row"),
   },
   {
     id: "pane.splitDown",
     group: "Panes",
-    keys: ["Alt+Shift+-"],
+    keys: isMac ? ["Meta+Shift+D", "Alt+Shift+-"] : ["Alt+Shift+-"],
     run: () => useTabs.getState().split("column"),
   },
   {
@@ -342,25 +343,25 @@ export const actions: Action[] = [
   {
     id: "pane.focusLeft",
     group: "Panes",
-    keys: ["Alt+Left"],
+    keys: [isMac ? "Meta+Alt+Left" : "Alt+Left"],
     run: () => useTabs.getState().focusDir("left"),
   },
   {
     id: "pane.focusRight",
     group: "Panes",
-    keys: ["Alt+Right"],
+    keys: [isMac ? "Meta+Alt+Right" : "Alt+Right"],
     run: () => useTabs.getState().focusDir("right"),
   },
   {
     id: "pane.focusUp",
     group: "Panes",
-    keys: ["Alt+Up"],
+    keys: [isMac ? "Meta+Alt+Up" : "Alt+Up"],
     run: () => useTabs.getState().focusDir("up"),
   },
   {
     id: "pane.focusDown",
     group: "Panes",
-    keys: ["Alt+Down"],
+    keys: [isMac ? "Meta+Alt+Down" : "Alt+Down"],
     run: () => useTabs.getState().focusDir("down"),
   },
 
@@ -373,7 +374,7 @@ export const actions: Action[] = [
   {
     id: "term.paste",
     group: "Terminal",
-    keys: isMac ? ["Meta+V"] : ["Ctrl+Shift+V", "Ctrl+V"],
+    keys: defaultPasteKeys(),
     run: () => {
       const pane = activePane();
       if (pane) void readClipboard().then((t) => pane.paste(t));
@@ -382,7 +383,7 @@ export const actions: Action[] = [
   {
     id: "term.find",
     group: "Terminal",
-    keys: ["Mod+Shift+F"],
+    keys: isMac ? ["Meta+F", "Mod+Shift+F"] : ["Mod+Shift+F"],
     run: () => {
       const tab = activeTabOf(useTabs.getState());
       if (tab) useUi.getState().setSearchPane(tab.activePane);
@@ -463,12 +464,12 @@ export const actions: Action[] = [
   },
 ];
 
-// Ctrl/Cmd+Alt+1..9 jumps to a tab.
+// Ctrl/Cmd+Alt+1..9 jumps to a tab (also plain Cmd+1..9 on macOS).
 for (let i = 1; i <= 9; i++) {
   actions.push({
     id: `tab.goto${i}`,
     group: "Tabs",
-    keys: [`Mod+Alt+${i}`],
+    keys: isMac ? [`Meta+${i}`, `Mod+Alt+${i}`] : [`Mod+Alt+${i}`],
     run: () => {
       const s = useTabs.getState();
       const tab = i === 9 ? s.tabs[s.tabs.length - 1] : s.tabs[i - 1];
@@ -518,6 +519,13 @@ async function resetVault() {
 /** The shortcuts of an action: the user's override, else the defaults. */
 export function actionKeys(a: Action): string[] {
   return useSettings.getState().config.keybindings[a.id] ?? a.keys ?? [];
+}
+
+/** Label of the action's first shortcut, e.g. "⌘⇧P"; empty when it has none. */
+export function shortcutLabel(id: string): string {
+  const a = actions.find((x) => x.id === id);
+  const key = a && actionKeys(a)[0];
+  return key ? comboLabel(key) : "";
 }
 
 let bindings = new Map<string, Action>();

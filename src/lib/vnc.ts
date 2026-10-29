@@ -16,12 +16,34 @@ export interface VncOptions {
 }
 
 export type VncState =
-  | { kind: "connecting" }
+  /** `retry`: the connection dropped and this is the n-th attempt to restore it. */
+  | { kind: "connecting"; retry?: number }
   | { kind: "connected"; name: string }
   | { kind: "password"; wrong: boolean }
   | { kind: "closed"; reason: string | null };
 
 export type VncScale = "fit" | "real";
+
+/**
+ * Passwords that worked, for this run of the app: reconnecting, a second tab
+ * to the same server or a vault that auto-locked in the meantime never asks
+ * again. Kept in memory only; the vault is the place for keeping them.
+ */
+const workedPasswords = new Map<string, string>();
+
+export function targetKey(t: VncTarget): string {
+  switch (t.type) {
+    case "host":
+      return `host:${t.hostId}`;
+    case "direct":
+      return `direct:${t.host.toLowerCase()}:${t.port}`;
+    case "tunnel":
+      return `tunnel:${JSON.stringify(t.ssh)}:${t.host.toLowerCase()}:${t.port}`;
+  }
+}
+
+/** Delays before each attempt to restore a dropped connection. */
+const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
 
 export class VncView {
   readonly canvas: HTMLCanvasElement;
@@ -79,6 +101,9 @@ export class VncView {
 
   /** Remember the password for a saved host once it has worked. */
   private pendingSecret: string | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped by every attempt and by Cancel: a late answer to an older one is dropped. */
+  private attempt = 0;
 
   setScale(s: VncScale) {
     this.scale = s;
@@ -90,10 +115,16 @@ export class VncView {
     this.changed();
   }
 
-  async connect(password: string | null = null, remember = false) {
+  async connect(password: string | null = null, remember = false, retry = 0) {
     if (!inTauri || this.disposed) return;
-    this.pendingSecret = remember && this.opts.target.type === "host" ? password : null;
-    this.setState({ kind: "connecting" });
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const attempt = ++this.attempt;
+    const key = targetKey(this.opts.target);
+    const typed = password;
+    password ??= workedPasswords.get(key) ?? null;
+    this.pendingSecret = remember && this.opts.target.type === "host" ? typed : null;
+    this.setState({ kind: "connecting", retry: retry || undefined });
     try {
       const opened = await ipc.vncConnect(
         this.opts.target,
@@ -101,22 +132,45 @@ export class VncView {
         (buf) => this.draw(buf),
         (e) => this.onEvent(e),
       );
-      if (this.disposed) {
+      if (this.disposed || attempt !== this.attempt) {
         void ipc.vncClose(opened.id);
         return;
       }
       this.id = opened.id;
       this.resize(opened.width, opened.height);
+      if (password) workedPasswords.set(key, password);
       this.setState({ kind: "connected", name: opened.name });
       void this.saveSecret();
     } catch (err) {
+      if (this.disposed || attempt !== this.attempt) return;
       const code = (err as { code?: string })?.code;
       if (code === "vnc.password_required" || code === "vnc.auth_failed") {
-        this.setState({ kind: "password", wrong: code === "vnc.auth_failed" });
+        // A remembered password that stopped working: forget it, and only
+        // call it wrong when the user typed it.
+        if (!typed) workedPasswords.delete(key);
+        this.setState({ kind: "password", wrong: code === "vnc.auth_failed" && !!typed });
+      } else if (retry && retry < RETRY_MS.length) {
+        this.scheduleRetry(retry + 1);
       } else {
         this.setState({ kind: "closed", reason: formatError(err) });
       }
     }
+  }
+
+  stopRetrying() {
+    this.attempt++;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.setState({ kind: "closed", reason: null });
+  }
+
+  /** The connection dropped (network, server restart): restore it on its own. */
+  private scheduleRetry(attempt: number) {
+    this.setState({ kind: "connecting", retry: attempt });
+    this.retryTimer = setTimeout(
+      () => void this.connect(null, false, attempt),
+      RETRY_MS[attempt - 1],
+    );
   }
 
   private async saveSecret() {
@@ -139,10 +193,13 @@ export class VncView {
         this.lastClipboard = e.text;
         void writeClipboard(e.text);
         break;
-      case "closed":
+      case "closed": {
+        const wasConnected = this.connected;
         this.id = null;
-        this.setState({ kind: "closed", reason: e.reason });
+        if (wasConnected && !this.disposed) this.scheduleRetry(1);
+        else this.setState({ kind: "closed", reason: e.reason });
         break;
+      }
       case "status":
         break;
       case "prompt":
@@ -289,6 +346,7 @@ export class VncView {
 
   dispose() {
     this.disposed = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.id) void ipc.vncClose(this.id);
     this.id = null;
     this.canvas.remove();

@@ -1,14 +1,15 @@
 import { BookMarked } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { currentLocale, formatError, useT } from "@/i18n";
 import type { Snippet, SnippetArg } from "@/lib/ipc";
 import { placeholders } from "@/suggest/recipes";
 import { BUILTIN_ARGS, formatChoices, parseChoices } from "@/suggest/workflowArgs";
 import { useSnippets } from "@/stores/snippets";
+import { useEscape } from "@/lib/escape";
 
 const field =
-  "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function SnippetEditor() {
   const editing = useSnippets((s) => s.editing);
@@ -46,11 +47,7 @@ function Editor({ initial }: { initial: Partial<Snippet> }) {
   const [error, setError] = useState<string | null>(null);
   const close = () => useSnippets.getState().edit(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscape(close);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,19 +73,19 @@ function Editor({ initial }: { initial: Partial<Snippet> }) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-[10vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center dialog-backdrop pt-[10vh]"
       onMouseDown={close}
     >
       <form
         onSubmit={submit}
         onMouseDown={(e) => e.stopPropagation()}
-        className="animate-pop w-[min(560px,94vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop w-[min(560px,94vw)] dialog-card bg-surface p-5"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <BookMarked size={18} />
           </div>
-          <h2 className="text-sm font-semibold text-fg">
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">
             {initial.id ? t("snippets.editTitle") : t("snippets.new")}
           </h2>
         </div>
@@ -172,7 +169,7 @@ function Editor({ initial }: { initial: Partial<Snippet> }) {
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={close}
           >
             {t("common.cancel")}

@@ -86,7 +86,12 @@ export interface DbConnectOptions {
 
 export type DbTarget =
   | { type: "host"; hostId: string; database?: string }
-  | ({ type: "direct"; sshHostId: string | null } & DbConnectOptions);
+  | ({
+      type: "direct";
+      sshHostId: string | null;
+      /** With no password given: use this saved host's stored password. */
+      savedPasswordOf?: string | null;
+    } & DbConnectOptions);
 
 export type DbEvent =
   | { type: "status"; code: string; arg: string }
@@ -172,7 +177,10 @@ export interface Folder {
   icon: string | null;
 }
 
-export type SshTarget = { type: "host"; hostId: string } | { type: "quick"; destination: string };
+export type SshTarget =
+  | { type: "host"; hostId: string }
+  /** `password` comes from "user:password@host" and is never saved. */
+  | { type: "quick"; destination: string; password?: string };
 
 interface SpawnCommon {
   cols: number;

@@ -113,7 +113,7 @@ export function Explorer({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1.5 px-2 pt-2 pb-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line bg-bg px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-bg px-2">
           <Search size={12} className="shrink-0 text-muted" />
           <input
             value={filter}

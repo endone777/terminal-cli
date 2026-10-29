@@ -9,7 +9,7 @@ const en = {
   "common.close": "Close",
   "common.none": "None",
 
-  "title.newTab": "New tab (Ctrl+Shift+T)",
+  "title.newTab": "New tab ({key})",
   "title.chooseShell": "Choose shell",
   "title.hosts": "Hosts (Ctrl+Shift+H)",
   "title.closeTab": "Close tab",
@@ -28,6 +28,9 @@ const en = {
   "palette.hosts": "Connect to a host, or type user@host:port",
   "palette.languages": "Select a language",
   "palette.empty": "Nothing found",
+  "palette.hint.move": "navigate",
+  "palette.hint.run": "run",
+  "palette.hint.close": "close",
   "palette.quickConnect": "Quick connect",
   "palette.savedHosts": "Saved hosts",
 
@@ -451,7 +454,7 @@ const en = {
     "Open search in the terminal text. Enter / Shift+Enter go to the next / previous match; case and regular expressions are supported. Esc closes it.",
   "tutorial.history.title": "Command history",
   "tutorial.history.body":
-    'Ctrl+R at the prompt opens the history of all commands: words in any order, "here / everywhere", exit codes. Enter inserts. Suggestions while typing come from history too: Tab or → accepts.',
+    'Ctrl+R at the prompt opens the history of all commands: words in any order, "here / everywhere", exit codes. Enter inserts. Suggestions while typing come from history too: Caps Lock or → accepts (the key can be changed in Settings).',
   "tutorial.split.title": "Several panes: split",
   "tutorial.split.body":
     "Split the tab into two panes, right or down (also in the right-click menu). Each pane has its own session.",
@@ -483,7 +486,7 @@ const en = {
     "F1: 6800 Linux commands with examples. Search by name or task (tar, port, nginx reload); Enter inserts an example.",
   "tutorial.editing.title": "Editing the line",
   "tutorial.editing.body":
-    'Click in the command line to move the cursor there. Ctrl+Backspace deletes a word, Ctrl+V or right click pastes, selecting copies (Ctrl+Shift+C). Typos are underlined red, and after "command not found" a fix is offered.',
+    'Click in the command line to move the cursor there. Ctrl+Backspace deletes a word, Ctrl+Shift+V or right click pastes, selecting copies (Ctrl+Shift+C). Typos are underlined red, and after "command not found" a fix is offered.',
   "tutorial.finish.title": "That's it!",
   "tutorial.finish.body":
     "Those are the basics. More: settings Ctrl+,  server monitor Ctrl+Shift+M, SFTP files Ctrl+Shift+E, recording a session to a file in the right-click menu.",
@@ -549,6 +552,7 @@ const en = {
   "vnc.viaHost": "VNC through this host",
   "vnc.viaHostPort": "VNC port on {host} (through SSH)",
   "vnc.connecting": "Connecting…",
+  "vnc.restoring": "Connection lost, restoring (attempt {n})…",
   "vnc.passwordNeeded": "The VNC server asks for a password",
   "vnc.wrongPassword": "Wrong password, try again",
   "vnc.closed": "Disconnected",
@@ -697,6 +701,7 @@ const en = {
   "backup.import": "Import from file…",
   "backup.importDetail":
     "Settings will be replaced; {snippets} commands and {hosts} hosts will be added or updated.",
+  "backup.hostsSkipped": "Imported, except hosts {names}: {error}",
   "backup.imported": "Imported",
   "backup.notOrbit": "This is not an Orbit settings file",
   "backup.resetTitle": "Reset all settings",
@@ -744,6 +749,7 @@ const en = {
     "This host's identity has not been verified before. Check that the fingerprint matches the server's before trusting it.",
   "prompt.connectOnce": "Connect once",
   "prompt.trustSave": "Trust and save",
+  "prompt.replaceKey": "Trust the new key",
   "prompt.hostKeyChanged": "Host key has changed!",
   "prompt.hostKeyChangedText":
     "The key differs from the one saved in known_hosts (line {line}). Someone may be intercepting the connection, or the server was reinstalled. Only continue if you know why the key changed.",
@@ -776,7 +782,10 @@ const en = {
   "vault.forgot": "Forgot the master password?",
   "vault.working": "Working…",
 
+  "hosts.passwordNotSaved":
+    "The host is saved, but not its password: the vault stayed locked. Add again to retry.",
   "hosts.title": "Hosts",
+  "hosts.count": { one: "{n} host", other: "{n} hosts" },
   "hosts.new": "New host",
   "hosts.import": "Import ~/.ssh/config",
   "hosts.closeHint": "Close (Ctrl+Shift+H)",

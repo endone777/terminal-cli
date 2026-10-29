@@ -27,7 +27,7 @@ export function ResourcePanel() {
   const remote = key?.startsWith("ssh:") ?? false;
 
   return (
-    <aside className="ui-chrome animate-slide-right flex h-full w-[340px] shrink-0 flex-col border-l border-line bg-surface">
+    <aside className="ui-chrome animate-slide-right panel-card flex h-full w-[340px] shrink-0 flex-col bg-surface">
       <div className="flex h-9 items-center gap-2 pr-1.5 pl-3">
         {remote ? (
           <Server size={13} className="text-accent" />

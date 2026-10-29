@@ -3,15 +3,16 @@
 import { Folder as FolderIcon } from "lucide-react";
 
 import { FOLDER_ICONS } from "@/components/hosts/folderIcons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { formatError, useT } from "@/i18n";
 import { ENV_COLORS } from "@/lib/environments";
 import type { Folder } from "@/lib/ipc";
 import { defaultFolder, hostLabel, useHosts } from "@/stores/hosts";
+import { useEscape } from "@/lib/escape";
 
 const field =
-  "w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent";
+  "w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
 
 export function FolderDialog() {
   const editing = useHosts((s) => s.editingFolder);
@@ -29,11 +30,7 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
   const [error, setError] = useState<string | null>(null);
   const close = () => useHosts.setState({ editingFolder: null });
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEscape(close);
 
   const save = async () => {
     const clean = name.trim().replace(/\//g, "-");
@@ -51,7 +48,7 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-[12vh]"
+      className="fixed inset-0 z-40 flex items-start justify-center dialog-backdrop pt-[12vh]"
       onMouseDown={close}
     >
       <form
@@ -60,7 +57,7 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
           e.preventDefault();
           void save();
         }}
-        className="animate-pop w-[min(480px,94vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop w-[min(480px,94vw)] dialog-card bg-surface p-5"
       >
         <div className="flex items-center gap-3">
           <div
@@ -72,7 +69,7 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
             <FolderIcon size={18} style={{ color: f.color ?? "var(--ui-accent)" }} />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">
+            <h2 className="text-[15px] font-semibold tracking-tight text-fg">
               {folder ? t("folders.settings") : t("folders.new")}
             </h2>
             {parent && <p className="truncate text-[11px] text-muted">{parent}/</p>}
@@ -168,11 +165,14 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
                   className={field}
                 >
                   <option value="">{t("common.none")}</option>
-                  {hosts.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {hostLabel(h)}
-                    </option>
-                  ))}
+                  {/* Only SSH hosts can be jumped through (as in the host editor). */}
+                  {hosts
+                    .filter((h) => h.kind !== "vnc" && h.kind !== "postgres")
+                    .map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {hostLabel(h)}
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
@@ -183,7 +183,7 @@ function Form({ folder, parent }: { folder: Folder | null; parent: string }) {
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={close}
           >
             {t("common.cancel")}

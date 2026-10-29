@@ -186,8 +186,10 @@ export function BlockOverlay({ paneId }: { paneId: string }) {
             <div
               title={statusTitle(b)}
               className={`pointer-events-auto absolute top-0.5 bottom-0.5 left-0.5 w-[3px] rounded-full ${
+                // Static: an endless pulse repaints the pane for as long as
+                // the command runs (hours for `tail -f`), costly on WebKitGTK.
                 b.end === null
-                  ? "animate-pulse bg-accent"
+                  ? "bg-accent"
                   : failed
                     ? "bg-bad"
                     : selected

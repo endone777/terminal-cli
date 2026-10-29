@@ -39,6 +39,7 @@ import {
   type Edits,
 } from "@/lib/dbEdit";
 import { ipc } from "@/lib/ipc";
+import { macShortcuts } from "@/lib/keymap";
 import { dangerOf, splitSql, statementAt, type Statement } from "@/lib/sqlSplit";
 import { bindParams, findParams } from "@/lib/sqlParams";
 import { rowAsPhp } from "@/lib/laravel";
@@ -244,7 +245,7 @@ export function DbPane({ paneId, tabId }: { paneId: string; tabId: string }) {
         {info && (
           <>
             <ToolBtn
-              title={`${t("db.run")} (Ctrl+Enter)`}
+              title={`${t("db.run")} (${macShortcuts("Ctrl+Enter")})`}
               disabled={view.run.running}
               onClick={() => void run("current")}
               primary
@@ -252,7 +253,7 @@ export function DbPane({ paneId, tabId }: { paneId: string; tabId: string }) {
               <Play size={13} /> {t("db.run")}
             </ToolBtn>
             <ToolBtn
-              title={`${t("db.runAll")} (Ctrl+Shift+Enter)`}
+              title={`${t("db.runAll")} (${macShortcuts("Ctrl+Shift+Enter")})`}
               disabled={view.run.running}
               onClick={() => void run("all")}
             >
@@ -407,7 +408,7 @@ function Connecting({ view }: { view: DbView }) {
   const canRemember = view.opts.target.type === "host";
   return (
     <div className="flex flex-1 items-center justify-center p-6">
-      <div className="w-[min(380px,92%)] rounded-xl border border-line bg-surface p-5 text-[13px] shadow-xl">
+      <div className="w-[min(380px,92%)] dialog-card bg-surface p-5 text-[13px]">
         <div className="mb-3 flex items-center gap-2 font-semibold text-fg">
           <Database size={16} className="text-accent" />
           {view.opts.label}
@@ -432,7 +433,7 @@ function Connecting({ view }: { view: DbView }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t("db.password")}
-              className="w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-fg outline-none focus:border-accent"
+              className="w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
             />
             {canRemember && (
               <label className="flex items-center gap-2 text-xs text-muted">
@@ -772,7 +773,7 @@ function ResultView({ view, tab }: { view: DbView; tab: ResultTab }) {
     );
 
   const input =
-    "min-w-0 flex-1 rounded border border-line bg-bg px-2 py-0.5 font-mono text-[11.5px] text-fg outline-none focus:border-accent";
+    "min-w-0 flex-1 rounded border border-line bg-bg px-2 py-0.5 font-mono text-[11.5px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {tab.table && (
@@ -1062,7 +1063,7 @@ function ParamsDialog({
   );
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[15vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[15vh]"
       onMouseDown={() => onDone(null)}
     >
       <form
@@ -1073,9 +1074,9 @@ function ParamsDialog({
           onDone(values);
         }}
         onKeyDown={(e) => e.key === "Escape" && onDone(null)}
-        className="animate-pop w-[min(440px,90vw)] space-y-3 rounded-xl border border-line bg-surface p-4 shadow-2xl"
+        className="animate-pop w-[min(440px,90vw)] space-y-3 dialog-card bg-surface p-4"
       >
-        <h2 className="text-sm font-semibold text-fg">{t("db.params.title")}</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight text-fg">{t("db.params.title")}</h2>
         {names.map((n, i) => (
           <label key={n} className="flex items-center gap-3">
             <span className="w-28 shrink-0 truncate font-mono text-[12px] text-accent">
@@ -1085,7 +1086,7 @@ function ParamsDialog({
               autoFocus={i === 0}
               value={values[n] ?? ""}
               onChange={(e) => setValues((v) => ({ ...v, [n]: e.target.value }))}
-              className="min-w-0 flex-1 rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-accent"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
             />
           </label>
         ))}
@@ -1093,7 +1094,7 @@ function ParamsDialog({
         <div className="flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={() => onDone(null)}
           >
             {t("common.cancel")}

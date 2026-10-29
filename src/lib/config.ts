@@ -31,6 +31,8 @@ export interface Config {
     /** Scale of the interface around the terminal. */
     uiScale: number;
     roundedCorners: boolean;
+    /** GPU compositing of the Linux webview: "auto" turns it off without a GPU. */
+    gpu: "auto" | "on" | "off";
     animations: boolean;
   };
   terminal: {
@@ -44,6 +46,8 @@ export interface Config {
     rightClick: "menu" | "paste" | "none";
     linkModifier: "ctrl" | "none";
     confirmMultilinePaste: boolean;
+    /** macOS: Option as Meta (Esc+key) or for typing characters; see `optionIsMeta`. */
+    optionKey: "auto" | "meta" | "chars" | "left";
     /** A click inside the typed command moves the cursor there. */
     clickMovesCursor: boolean;
     /** Cover tokens, keys and passwords in the output (a click shows them). */
@@ -73,7 +77,11 @@ export interface Config {
     ghostText: boolean;
     /** Show the list while typing (otherwise only on Tab / Ctrl+Space). */
     autoShow: boolean;
-    tabAccepts: boolean;
+    /**
+     * Key that opens the list and picks a suggestion. With "capslock" Tab is
+     * left to the shell and Caps Lock no longer switches case in the terminal.
+     */
+    acceptKey: "capslock" | "tab" | "none";
     maxItems: number;
     history: boolean;
     specs: boolean;
@@ -93,7 +101,7 @@ export interface Config {
   };
   sftp: {
     showHidden: boolean;
-    conflict: "rename" | "overwrite";
+    conflict: "rename" | "overwrite" | "skip";
   };
   monitor: {
     intervalMs: number;
@@ -149,6 +157,7 @@ export const defaultConfig: Config = {
     opacity: 1,
     uiScale: 1,
     roundedCorners: true,
+    gpu: "auto",
     animations: true,
   },
   terminal: {
@@ -162,6 +171,7 @@ export const defaultConfig: Config = {
     rightClick: "menu",
     linkModifier: "ctrl",
     confirmMultilinePaste: true,
+    optionKey: "auto",
     clickMovesCursor: true,
     hideSecrets: true,
     notifyAfterSeconds: 10,
@@ -178,7 +188,7 @@ export const defaultConfig: Config = {
     enabled: true,
     ghostText: true,
     autoShow: true,
-    tabAccepts: true,
+    acceptKey: "capslock",
     maxItems: 8,
     history: true,
     specs: true,

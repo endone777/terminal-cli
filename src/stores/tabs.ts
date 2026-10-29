@@ -18,6 +18,10 @@ import { dbViews } from "@/lib/db";
 import { remapIds } from "@/lib/layouts";
 import { useSettings } from "@/stores/settings";
 import { useUi } from "@/stores/ui";
+import { useSuggest } from "@/stores/suggest";
+import { useBlockFilter } from "@/stores/blocks";
+import { useHistoryBrowser } from "@/stores/history";
+import { useTermMenu } from "@/stores/termmenu";
 
 /** Panes whose closing would lose work: a running command or an open SSH connection. */
 export function busyPanes(paneIds: string[]): string[] {
@@ -142,6 +146,25 @@ function disposePane(id: string) {
   terminals.dispose(id);
   vncViews.dispose(id);
   dbViews.dispose(id);
+  forgetPane(id);
+}
+
+/** Drops what the stores keep per pane (after disposing: its hooks may still report). */
+function forgetPane(id: string) {
+  const s = useTabs.getState();
+  const patch: Partial<TabsState> = {};
+  for (const key of ["paneTitles", "activity", "latency", "sessions", "cwds", "envs"] as const) {
+    if (!(id in s[key])) continue;
+    const next: Record<string, unknown> = { ...s[key] };
+    delete next[id];
+    Object.assign(patch, { [key]: next });
+  }
+  if (Object.keys(patch).length) useTabs.setState(patch);
+  if (useSuggest.getState().panes[id]) useSuggest.getState().set(id, null);
+  if (useBlockFilter.getState().filter?.paneId === id) useBlockFilter.getState().close();
+  if (useHistoryBrowser.getState().open?.paneId === id) useHistoryBrowser.getState().close();
+  if (useTermMenu.getState().menu?.paneId === id) useTermMenu.setState({ menu: null });
+  if (useUi.getState().searchPane === id) useUi.getState().setSearchPane(null);
 }
 
 function focusPaneView(id: string) {
@@ -452,7 +475,12 @@ function paneOptions(
   if (d) return { db: d.opts };
   const p = terminals.get(id);
   if (!p) return null;
-  const base: CreateOptions = p.ssh ? { ssh: p.ssh } : { shellId: p.shellId, cwd: cwds[id] };
+  // A password typed into Quick Connect is used once and never kept.
+  const ssh =
+    p.ssh?.target.type === "quick" && p.ssh.target.password !== undefined
+      ? { ...p.ssh, target: { type: "quick" as const, destination: p.ssh.target.destination } }
+      : p.ssh;
+  const base: CreateOptions = ssh ? { ssh } : { shellId: p.shellId, cwd: cwds[id] };
   return envs[id] ? { ...base, envId: envs[id] } : base;
 }
 

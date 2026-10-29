@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { useLocale, useT } from "@/i18n";
+import { shortcutLabel } from "@/lib/actions";
 import { formatBytes, formatPercent, formatRate, levelClass, pct } from "@/lib/format";
 import { useMetrics } from "@/stores/metrics";
 import { Sparkline } from "@/components/monitor/Gauge";
@@ -49,14 +50,12 @@ export function StatusBar() {
     };
   }, [paneId]);
 
+  const ghost =
+    "flex h-5 items-center gap-1.5 rounded-md px-1.5 transition hover:bg-surface-2 hover:text-fg";
   return (
-    <footer className="ui-chrome flex h-6 shrink-0 items-center gap-3 border-t border-line bg-surface px-3 text-[11px] text-muted">
-      <span className="flex items-center gap-1.5">
-        {isSsh ? (
-          <Server size={12} className="text-accent" />
-        ) : (
-          <SquareTerminal size={12} className="text-accent" />
-        )}
+    <footer className="ui-chrome flex h-8 shrink-0 items-center gap-2 px-2.5 text-[11px] text-muted">
+      <span className="flex h-5 items-center gap-1.5 rounded-md bg-accent/12 px-1.5 font-medium text-accent">
+        {isSsh ? <Server size={12} /> : <SquareTerminal size={12} />}
         {shell || "—"}
       </span>
       {isSsh && latency !== undefined && (
@@ -69,11 +68,12 @@ export function StatusBar() {
         </span>
       )}
       <span className="tabular-nums">{size}</span>
+      <Divider />
       <MetricsChips />
       <div className="flex-1" />
       {vault.exists && (
         <button
-          className={`flex items-center rounded px-1.5 hover:bg-surface-2 ${vault.unlocked ? "text-ok" : "hover:text-fg"}`}
+          className={`${ghost} ${vault.unlocked ? "text-ok" : ""}`}
           title={tr(vault.unlocked ? "status.vaultUnlocked" : "status.vaultLocked")}
           onClick={() =>
             void (vault.unlocked
@@ -85,35 +85,44 @@ export function StatusBar() {
         </button>
       )}
       <button
-        className="flex items-center rounded px-1.5 hover:bg-surface-2 hover:text-fg"
-        title={tr("action.app.settings")}
-        onClick={() => useUi.getState().openSettings("appearance")}
-      >
-        <Settings size={12} />
-      </button>
-      <button
-        className="flex items-center gap-1 rounded px-1.5 uppercase hover:bg-surface-2 hover:text-fg"
+        className={ghost}
         title={tr("status.language")}
         onClick={() => useUi.getState().openPalette("languages")}
       >
         <Languages size={12} />
-        {locale}
+        <span className="uppercase">{locale}</span>
       </button>
       <button
-        className="flex items-center gap-1.5 rounded px-1.5 hover:bg-surface-2 hover:text-fg"
+        className={ghost}
+        title={tr("action.view.theme")}
         onClick={() => useUi.getState().openPalette("themes")}
       >
         <Palette size={12} />
         {theme.name}
       </button>
       <button
-        className="rounded px-1.5 hover:bg-surface-2 hover:text-fg"
+        className={ghost}
+        title={tr("action.app.settings")}
+        onClick={() => useUi.getState().openSettings("appearance")}
+      >
+        <Settings size={12} />
+      </button>
+      <Divider />
+      <button
+        className={`${ghost} px-0.5`}
+        title={tr("action.app.palette")}
         onClick={() => useUi.getState().openPalette()}
       >
-        Ctrl+Shift+P
+        <kbd className="rounded border border-line bg-surface-2 px-1 font-sans text-[10.5px] leading-4 text-fg/80">
+          {shortcutLabel("app.palette")}
+        </kbd>
       </button>
     </footer>
   );
+}
+
+function Divider() {
+  return <span className="h-3 w-px shrink-0 bg-line" />;
 }
 
 function MetricsChips() {
@@ -127,7 +136,7 @@ function MetricsChips() {
   return (
     <button
       onClick={() => useMetrics.getState().togglePanel()}
-      className={`flex items-center gap-3 rounded px-1.5 hover:bg-surface-2 ${open ? "bg-surface-2" : ""}`}
+      className={`flex h-5 items-center gap-3 rounded-md px-1.5 transition hover:bg-surface-2 ${open ? "bg-surface-2 text-fg" : ""}`}
     >
       <span
         className={show.statusCpu ? "flex items-center gap-1.5" : "hidden"}

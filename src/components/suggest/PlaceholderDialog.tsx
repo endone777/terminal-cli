@@ -8,6 +8,7 @@ import { fillPlaceholders } from "@/suggest/recipes";
 import { argsOf, type ArgInfo } from "@/suggest/workflowArgs";
 import { useSnippets } from "@/stores/snippets";
 import { useUi } from "@/stores/ui";
+import { useEscape } from "@/lib/escape";
 
 /** Asks for the values of {{placeholders}} before a snippet or recipe is used. */
 export function PlaceholderDialog() {
@@ -51,12 +52,8 @@ function Form({ command, run }: { command: string; run: boolean }) {
   const done = (v: string | null) => useUi.getState().resolvePlaceholders(v);
 
   useEffect(() => first.current?.focus(), []);
-  useEffect(() => {
-    // An open list takes Escape first (it prevents default).
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && done(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  // An open list takes Escape first (it prevents default).
+  useEscape(() => done(null));
 
   const preview = fillPlaceholders(
     command,
@@ -65,9 +62,9 @@ function Form({ command, run }: { command: string; run: boolean }) {
   const ready = args.every((a) => (values[a.name] ?? "").trim() !== "");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[14vh]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center dialog-backdrop pt-[14vh]">
       <form
-        className="animate-pop w-[min(560px,92vw)] rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        className="animate-pop w-[min(560px,92vw)] dialog-card bg-surface p-5"
         onSubmit={(e) => {
           e.preventDefault();
           if (ready) done(fillPlaceholders(command, values));
@@ -77,7 +74,9 @@ function Form({ command, run }: { command: string; run: boolean }) {
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <Braces size={18} />
           </div>
-          <h2 className="text-sm font-semibold text-fg">{t("snippets.fillTitle")}</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">
+            {t("snippets.fillTitle")}
+          </h2>
         </div>
         <pre className="mt-3 overflow-x-auto rounded-lg bg-bg p-3 font-mono text-xs whitespace-pre-wrap text-fg select-text">
           {preview}
@@ -101,7 +100,7 @@ function Form({ command, run }: { command: string; run: boolean }) {
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg px-3 py-1.5 text-muted hover:bg-surface-2 hover:text-fg"
             onClick={() => done(null)}
           >
             {t("common.cancel")}
@@ -178,7 +177,7 @@ function Combo({
             setOpen(false);
           }
         }}
-        className="w-full rounded-md border border-line bg-bg px-3 py-2 font-mono text-fg outline-none focus:border-accent"
+        className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-fg outline-none transition focus:border-accent focus:ring-3 focus:ring-accent/20"
       />
       {visible && (
         <ul className="absolute inset-x-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-xl">
