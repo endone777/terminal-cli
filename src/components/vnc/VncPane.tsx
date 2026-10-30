@@ -3,6 +3,7 @@ import {
   Clipboard,
   Eye,
   EyeOff,
+  Keyboard,
   KeyRound,
   LoaderCircle,
   Maximize,
@@ -16,6 +17,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 
 import { useT } from "@/i18n";
 import { vncViews, type VncView } from "@/lib/vnc";
+import { useSettings } from "@/stores/settings";
 import { useTabs } from "@/stores/tabs";
 
 export function VncPane({ paneId, tabId }: { paneId: string; tabId: string }) {
@@ -57,6 +59,8 @@ export function VncPane({ paneId, tabId }: { paneId: string; tabId: string }) {
 
 function Toolbar({ view }: { view: VncView }) {
   const t = useT();
+  const linux = useSettings((s) => s.platform?.os === "linux");
+  const grab = useSettings((s) => s.config.vnc.grabKeyboard);
   return (
     <div className="absolute top-2 right-3 z-10 flex items-center rounded-md border border-line bg-surface/90 p-0.5 opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100">
       <Btn
@@ -72,6 +76,15 @@ function Toolbar({ view }: { view: VncView }) {
       >
         {view.viewOnly ? <EyeOff size={14} /> : <Eye size={14} />}
       </Btn>
+      {linux && !view.viewOnly && (
+        <Btn
+          title={t(grab ? "vnc.grabOn" : "vnc.grabOff")}
+          onClick={() => useSettings.getState().set("vnc.grabKeyboard", !grab)}
+          on={grab}
+        >
+          <Keyboard size={14} />
+        </Btn>
+      )}
       <Btn title={t("vnc.sendClipboard")} onClick={() => void view.sendClipboard()}>
         <Clipboard size={14} />
       </Btn>

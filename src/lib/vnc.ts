@@ -4,6 +4,7 @@ import { formatError } from "@/i18n";
 import { readClipboard, writeClipboard } from "@/lib/clipboard";
 import { inTauri, ipc, type VncEvent, type VncTarget } from "@/lib/ipc";
 import { CTRL_ALT_DEL, keysymOf } from "@/lib/keysym";
+import { isLinux } from "@/lib/platform";
 import { terminals } from "@/lib/terminals";
 import { parseFrame } from "@/lib/vncFrame";
 import { useHosts } from "@/stores/hosts";
@@ -42,6 +43,9 @@ export function targetKey(t: VncTarget): string {
   }
 }
 
+/** The view holding the keyboard grab, if any. */
+let grabOwner: VncView | null = null;
+
 /** Delays before each attempt to restore a dropped connection. */
 const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
 
@@ -58,6 +62,7 @@ export class VncView {
   private lastClipboard = "";
   /** Keys held down, released on blur so the server never sees a stuck key. */
   private held = new Set<number>();
+  private pointerInside = false;
 
   constructor(
     readonly paneId: string,
@@ -84,7 +89,39 @@ export class VncView {
   private setState(s: VncState) {
     this.state = s;
     this.changed();
+    this.updateGrab();
   }
+
+  /** Whether system shortcuts go to the remote desktop right now. */
+  get grabbing() {
+    return grabOwner === this;
+  }
+
+  /**
+   * System shortcuts (Alt+F4, Alt+Tab, Super) go to the remote side while
+   * this view has the keys and the pointer is over it; moving the pointer
+   * away gives them back, so the user is never locked in.
+   */
+  updateGrab = () => {
+    const want =
+      isLinux &&
+      (terminals.config?.vnc.grabKeyboard ?? true) &&
+      !this.disposed &&
+      this.connected &&
+      !this.viewOnly &&
+      this.pointerInside &&
+      document.activeElement === this.canvas &&
+      document.hasFocus();
+    if (want === this.grabbing) return;
+    if (!want) {
+      grabOwner = null;
+      void ipc.keyboardGrab(false).catch(() => {});
+    } else {
+      grabOwner = this;
+      void ipc.keyboardGrab(true).catch(() => {});
+    }
+    this.changed();
+  };
 
   get connected() {
     return this.state.kind === "connected";
@@ -113,6 +150,7 @@ export class VncView {
   setViewOnly(v: boolean) {
     this.viewOnly = v;
     this.changed();
+    this.updateGrab();
   }
 
   async connect(password: string | null = null, remember = false, retry = 0) {
@@ -334,10 +372,24 @@ export class VncView {
     });
     // Our clipboard goes to the remote only on request (toolbar button):
     // sending it on every focus could hand a copied password to any server.
-    c.addEventListener("focus", () => terminals.hooks?.onFocus(this.paneId));
+    c.addEventListener("focus", () => {
+      terminals.hooks?.onFocus(this.paneId);
+      this.updateGrab();
+    });
     c.addEventListener("blur", () => {
       for (const code of [...this.held]) this.key(code, false);
+      this.updateGrab();
     });
+    c.addEventListener("mouseenter", () => {
+      this.pointerInside = true;
+      this.updateGrab();
+    });
+    c.addEventListener("mouseleave", () => {
+      this.pointerInside = false;
+      this.updateGrab();
+    });
+    window.addEventListener("blur", this.updateGrab);
+    window.addEventListener("focus", this.updateGrab);
   }
 
   focus() {
@@ -346,6 +398,9 @@ export class VncView {
 
   dispose() {
     this.disposed = true;
+    this.updateGrab();
+    window.removeEventListener("blur", this.updateGrab);
+    window.removeEventListener("focus", this.updateGrab);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.id) void ipc.vncClose(this.id);
     this.id = null;

@@ -127,6 +127,7 @@ pub fn run() {
             commands::vnc::vnc_clipboard,
             commands::vnc::vnc_refresh,
             commands::vnc::vnc_close,
+            commands::vnc::keyboard_grab,
             commands::notebooks::notebooks_list,
             commands::notebooks::notebook_load,
             commands::notebooks::notebook_save,

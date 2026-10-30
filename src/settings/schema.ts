@@ -611,6 +611,16 @@ export const SECTIONS: Section[] = [
           o("skip", "Skip", "Пропустить"),
         ],
       },
+      {
+        path: "vnc.grabKeyboard",
+        type: "bool",
+        label: l("VNC: capture system shortcuts", "VNC: перехватывать системные сочетания"),
+        hint: l(
+          "Alt+F4, Alt+Tab, Super and the like go to the remote desktop while the pointer is over it. Move the pointer away to get them back.",
+          "Alt+F4, Alt+Tab, Super и прочие уходят на удалённый рабочий стол, пока курсор над ним. Уведите курсор — и они снова работают здесь.",
+        ),
+        when: (p) => p?.os === "linux",
+      },
     ],
   },
   {

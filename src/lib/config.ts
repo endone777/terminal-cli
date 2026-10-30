@@ -103,6 +103,10 @@ export interface Config {
     showHidden: boolean;
     conflict: "rename" | "overwrite" | "skip";
   };
+  vnc: {
+    /** System shortcuts (Alt+F4, Alt+Tab, Super) go to the remote desktop. */
+    grabKeyboard: boolean;
+  };
   monitor: {
     intervalMs: number;
     warnAt: number;
@@ -200,6 +204,7 @@ export const defaultConfig: Config = {
   },
   ssh: { keepaliveSeconds: 15, connectTimeout: 15, defaultUser: "" },
   sftp: { showHidden: false, conflict: "rename" },
+  vnc: { grabKeyboard: true },
   monitor: {
     intervalMs: 1500,
     warnAt: 60,

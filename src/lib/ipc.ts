@@ -508,6 +508,8 @@ export const ipc = {
   vncRefresh: (id: string, width: number, height: number) =>
     invoke<void>("vnc_refresh", { id, width, height }),
   vncClose: (id: string) => invoke<void>("vnc_close", { id }),
+  /** Takes (or gives back) the whole keyboard, system shortcuts included; Linux only. */
+  keyboardGrab: (on: boolean) => invoke<void>("keyboard_grab", { on }),
   stateLoad: <T>(name: string) => invoke<T | null>("state_load", { name }),
   stateSave: (name: string, data: unknown) => invoke<void>("state_save", { name, data }),
   fileReadText: (path: string) => invoke<string>("file_read_text", { path }),

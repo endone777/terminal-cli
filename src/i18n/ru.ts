@@ -568,6 +568,9 @@ const ru: Dict = {
   "vnc.control": "Управлять",
   "vnc.sendClipboard": "Отправить буфер обмена на удалённую машину",
   "vnc.refresh": "Перерисовать экран",
+  "vnc.grabOn":
+    "Системные сочетания (Alt+F4, Alt+Tab, Super) уходят на удалённый стол, пока курсор над ним. Нажмите, чтобы оставить их здесь",
+  "vnc.grabOff": "Отправлять системные сочетания (Alt+F4, Alt+Tab, Super) на удалённый стол",
   "err.vnc.protocol": "Ошибка протокола VNC: {arg}",
   "err.vnc.password_required": "VNC-сервер запрашивает пароль",
   "err.vnc.auth_failed": "Неверный пароль VNC",

@@ -563,6 +563,9 @@ const en = {
   "vnc.control": "Take control",
   "vnc.sendClipboard": "Send clipboard to the remote",
   "vnc.refresh": "Redraw the screen",
+  "vnc.grabOn":
+    "System shortcuts (Alt+F4, Alt+Tab, Super) go to the remote desktop while the pointer is over it. Click to keep them here",
+  "vnc.grabOff": "Send system shortcuts (Alt+F4, Alt+Tab, Super) to the remote desktop",
   "err.vnc.protocol": "VNC protocol error: {arg}",
   "err.vnc.password_required": "The VNC server asks for a password",
   "err.vnc.auth_failed": "Wrong VNC password",

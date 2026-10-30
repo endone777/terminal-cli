@@ -213,3 +213,47 @@ pub fn vnc_refresh(hub: State<'_, Arc<VncHub>>, id: String, width: u16, height: 
 pub fn vnc_close(hub: State<'_, Arc<VncHub>>, id: String) {
     hub.remove(&id);
 }
+
+/// Takes the whole keyboard for the window while a VNC view has the keys,
+/// so Alt+F4, Alt+Tab, Super… reach the remote desktop instead of the window
+/// manager (on Wayland the compositor may ask the user first). Linux only:
+/// elsewhere the system keeps its shortcuts.
+#[tauri::command]
+pub fn keyboard_grab(window: tauri::WebviewWindow, on: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let w = window.clone();
+        window
+            .run_on_main_thread(move || grab_keyboard(&w, on))
+            .map_err(crate::error::other)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, on);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn grab_keyboard(window: &tauri::WebviewWindow, on: bool) {
+    use gtk::prelude::*;
+    let Some(gdk_window) = window.gtk_window().ok().and_then(|w| w.window()) else {
+        return;
+    };
+    let Some(seat) = gdk_window.display().default_seat() else {
+        return;
+    };
+    if !on {
+        seat.ungrab();
+        return;
+    }
+    let status = seat.grab(
+        &gdk_window,
+        gtk::gdk::SeatCapabilities::KEYBOARD,
+        false,
+        None,
+        None,
+        None,
+    );
+    if status != gtk::gdk::GrabStatus::Success {
+        log::warn!("keyboard grab failed: {status:?}");
+    }
+}
