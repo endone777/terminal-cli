@@ -156,6 +156,15 @@ export class TermInstance {
     );
 
     this.blocks = new BlockList(this.term);
+    this.term.parser.registerCsiHandler({ final: "J" }, (params) => {
+      const buf = this.term.buffer.active;
+      if (buf.type !== "normal") return false;
+      const mode = params[0] || 0;
+      if (mode === 2) this.blocks.erased(buf.baseY);
+      else if (mode === 0) this.blocks.erased(buf.baseY + buf.cursorY + (buf.cursorX > 0 ? 1 : 0));
+      // Let xterm erase as usual.
+      return false;
+    });
     this.secrets = new SecretMasker(
       this.term,
       () => registry.config.terminal.hideSecrets,

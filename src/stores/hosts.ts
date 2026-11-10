@@ -15,6 +15,9 @@ interface HostsState {
   toggleFolder: (path: string) => Promise<void>;
   /** Puts hosts into a folder in this order. */
   arrange: (folder: string, ids: string[]) => Promise<void>;
+  setFavorite: (id: string, favorite: boolean) => Promise<void>;
+  /** Marks a host as just connected (the backend records it too), for "Recent". */
+  markUsed: (id: string) => void;
   /** Orders sibling folders. */
   arrangeFolders: (paths: string[]) => Promise<void>;
   aliases: string[];
@@ -85,6 +88,18 @@ export const useHosts = create<HostsState>((set, get) => ({
     await ipc.foldersArrange(paths);
     await get().load();
   },
+
+  async setFavorite(id, favorite) {
+    set((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, favorite } : h)) }));
+    await ipc.hostsSetFavorite(id, favorite);
+  },
+
+  markUsed: (id) =>
+    set((s) => ({
+      hosts: s.hosts.map((h) =>
+        h.id === id ? { ...h, lastUsed: Math.floor(Date.now() / 1000) } : h,
+      ),
+    })),
 
   async arrange(folder, ids) {
     await ipc.hostsArrange(folder, ids);

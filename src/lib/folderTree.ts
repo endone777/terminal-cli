@@ -94,3 +94,59 @@ export function gridOf(ids: string[], cols = 2): PaneNode {
     );
   return line(rows, "column");
 }
+
+/** Sidebar filter by what a host opens: servers (SSH, SFTP, VNC) or databases. */
+export type KindFilter = "all" | "servers" | "databases";
+
+export const kindFits = (h: Host, f: KindFilter) =>
+  f === "all" || (f === "databases") === (h.kind === "postgres");
+
+/**
+ * A copy of the tree with only the hosts `keep` accepts. A folder `whole`
+ * accepts keeps all its hosts (that `base` accepts). Folders left without
+ * hosts go, except when `keepEmpty`.
+ */
+export function filterTree(
+  n: FolderNode,
+  keep: (h: Host) => boolean,
+  opts: {
+    whole?: (path: string) => boolean;
+    base?: (h: Host) => boolean;
+    keepEmpty?: boolean;
+  } = {},
+  inWhole = false,
+): FolderNode | null {
+  const base = opts.base ?? (() => true);
+  const whole = inWhole || (!!n.path && !!opts.whole?.(n.path));
+  const hosts = n.hosts.filter((h) => base(h) && (whole || keep(h)));
+  const children = n.children
+    .map((c) => filterTree(c, keep, opts, whole))
+    .filter((c): c is FolderNode => c !== null);
+  if (n.path && !hosts.length && !children.length && !(opts.keepEmpty || whole)) return null;
+  return { ...n, hosts, children };
+}
+
+/** Lowercase words of a search; every one must match (in any order). */
+export const searchWords = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Whether a host matches every word: name, address, user, folder, database, kind. */
+export function hostMatches(h: Host, words: string[]): boolean {
+  const db = typeof h.options?.database === "string" ? h.options.database : "";
+  const hay = [
+    h.name,
+    h.host,
+    h.user,
+    h.group,
+    `${h.user}@${h.host}:${h.port}`,
+    db,
+    h.kind === "postgres" ? "postgres pg sql" : h.kind,
+    h.notes,
+  ]
+    .join("\n")
+    .toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** Whether a folder's own name matches every word. */
+export const folderMatches = (path: string, words: string[]) =>
+  words.length > 0 && words.every((w) => folderName(path).toLowerCase().includes(w));

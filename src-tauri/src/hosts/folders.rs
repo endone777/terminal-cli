@@ -374,6 +374,7 @@ mod tests {
             last_used: None,
             position: 0,
             kind: "ssh".into(),
+            favorite: false,
             options: serde_json::json!({}),
         }
     }

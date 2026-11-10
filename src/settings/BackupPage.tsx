@@ -2,10 +2,10 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 
 import { formatError, useT } from "@/i18n";
-import { defaultConfig, mergeDeep } from "@/lib/config";
+import { defaultConfig } from "@/lib/config";
 import { ipc, type Folder, type Host, type Snippet } from "@/lib/ipc";
 import { useHosts } from "@/stores/hosts";
-import { useSettings } from "@/stores/settings";
+import { fromFile, useSettings } from "@/stores/settings";
 import { useSnippets } from "@/stores/snippets";
 import { useUi } from "@/stores/ui";
 
@@ -65,7 +65,8 @@ export function BackupPage() {
       });
       if (!ok) return;
       if (bundle.config)
-        useSettings.getState().update(() => mergeDeep(defaultConfig, bundle.config));
+        // Through the same migrations as the settings file (an old backup is an old file).
+        useSettings.getState().update(() => fromFile(bundle.config));
       for (const s of snippets) await ipc.snippetsSave(s);
       // Hosts keep their ids so jump-host links survive. A host saves only once
       // its jump host exists, so chains (app → bastion2 → bastion1) take passes.
@@ -81,6 +82,10 @@ export function BackupPage() {
         if (failed.length === pending.length) break;
         pending = failed;
       }
+      // A save never changes the favorite flag; set it on the hosts that made it in.
+      for (const h of hosts)
+        if (h.favorite && !pending.includes(h))
+          await ipc.hostsSetFavorite(h.id, true).catch(() => {});
       for (const f of bundle.folders ?? []) await ipc.foldersSave(f).catch(() => {});
       await Promise.all([useSnippets.getState().load(), useHosts.getState().load()]);
       setStatus(

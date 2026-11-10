@@ -561,6 +561,67 @@ async fn sftp_browse_transfer_and_edit() {
     .unwrap();
     assert!(again.ends_with("src tree (1)"), "{again:?}");
 
+    // Copy on the server: a tree into another folder, then a file next to itself.
+    let copies = format!("{remote_root}/copies");
+    sftp::mkdir(&s, &copies).await.unwrap();
+    let copied = transfer::copy_remote(
+        &s,
+        &uploaded,
+        &copies,
+        &mut transfer::Progress::new(&cancel, &emit),
+    )
+    .await
+    .unwrap();
+    assert_eq!(copied, format!("{copies}/src tree"));
+    let (head, size, cut) = transfer::read_head(&s, &format!("{copied}/sub/big.bin"), 1000)
+        .await
+        .unwrap();
+    assert_eq!((head.as_slice(), size, cut), (&big[..1000], 700_000, true));
+    let twin = transfer::copy_remote(
+        &s,
+        &format!("{copied}/a.txt"),
+        &copied,
+        &mut transfer::Progress::new(&cancel, &emit),
+    )
+    .await
+    .unwrap();
+    assert!(twin.ends_with("/a (1).txt"), "{twin}");
+    assert_eq!(
+        transfer::read_head(&s, &twin, 100).await.unwrap(),
+        (b"hello".to_vec(), 5, false)
+    );
+    let into_itself = transfer::copy_remote(
+        &s,
+        &copied,
+        &format!("{copied}/sub"),
+        &mut transfer::Progress::new(&cancel, &emit),
+    )
+    .await;
+    assert_eq!(
+        into_itself.unwrap_err().code(),
+        Some("sftp.copy_into_itself")
+    );
+    // The same folder written differently, with "overwrite": a new name, the source intact.
+    let mut over = transfer::Progress::new(&cancel, &emit);
+    over.conflict = transfer::Conflict::Overwrite;
+    let again = transfer::copy_remote(
+        &s,
+        &format!("{copied}/a.txt"),
+        &format!("{copied}//"),
+        &mut over,
+    )
+    .await
+    .unwrap();
+    assert!(again.ends_with("/a (2).txt"), "{again}");
+    assert_eq!(
+        transfer::read_head(&s, &format!("{copied}/a.txt"), 100)
+            .await
+            .unwrap()
+            .0,
+        b"hello"
+    );
+    sftp::remove(&s, &copies).await.unwrap();
+
     // Rename, chmod, recursive delete.
     let renamed = format!("{remote_root}/renamed");
     sftp::rename(&s, &uploaded, &renamed).await.unwrap();

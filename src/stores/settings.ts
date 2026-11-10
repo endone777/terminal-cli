@@ -8,10 +8,16 @@ import { applyThemeToDocument, builtinThemes, parseTheme, type Theme } from "@/l
 export { defaultConfig };
 
 /** Reads the settings file, migrating keys from older versions. */
-function fromFile(raw: unknown): Config {
+export function fromFile(raw: unknown): Config {
   const config = mergeDeep(defaultConfig, raw);
   const old = (raw as { terminal?: { suggestions?: unknown } } | null)?.terminal?.suggestions;
   if (old === false) config.suggest = { ...config.suggest, enabled: false };
+  const version = (raw as { configVersion?: unknown } | null)?.configVersion;
+  // v1: the list no longer pops up while typing (Tab already goes to the shell:
+  // suggestions are taken with `acceptKey`). Older files saved every default,
+  // so the old value cannot be told from a choice.
+  if (typeof version !== "number" || version < 1)
+    config.suggest = { ...config.suggest, autoShow: false };
   return config;
 }
 

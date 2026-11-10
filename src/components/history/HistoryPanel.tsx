@@ -20,6 +20,7 @@ import { maskSecrets } from "@/lib/secrets";
 import { terminals } from "@/lib/terminals";
 import { useHistoryBrowser } from "@/stores/history";
 import { hostLabel, useHosts } from "@/stores/hosts";
+import { keepVisible } from "@/lib/scroll";
 
 export function HistoryPanel() {
   const open = useHistoryBrowser((s) => s.open);
@@ -70,7 +71,7 @@ function Browser({ paneId, initial }: { paneId: string; initial: string }) {
   }, [text, everywhere, onlyOk, hereOnly, scope, cwd, reload]);
 
   useEffect(() => {
-    list.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" });
+    keepVisible(list.current, list.current?.querySelector(`[data-i="${index}"]`));
   }, [index]);
 
   const scopeName = useMemo(() => {

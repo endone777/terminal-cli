@@ -459,6 +459,151 @@ pub async fn upload(
     Ok(root)
 }
 
+/// Copies a remote file or directory into `dest_dir` on the same server
+/// (SFTP has no copy request, so the bytes go through this machine); returns
+/// the new path. Like an upload: an existing folder is merged into, the
+/// conflict policy applies per file, and each file is written under a
+/// temporary name first. A copy into its own folder always gets a new name.
+pub async fn copy_remote(
+    sftp: &SftpSession,
+    src: &str,
+    dest_dir: &str,
+    p: &mut Progress<'_>,
+) -> Result<String> {
+    // Compare resolved folders: "~/", ".", "//" or a relative path must not
+    // look different from the source folder, or "overwrite" would replace the source.
+    let src = src.trim_end_matches('/');
+    let (parent, name) = split_remote(src);
+    let name = name.to_string();
+    let src = join(&sftp.canonicalize(parent).await.map_err(sftp_err)?, &name);
+    let dest = sftp.canonicalize(dest_dir).await.map_err(sftp_err)?;
+    if dest == src || dest.starts_with(&format!("{src}/")) {
+        return Err(Error::coded(
+            "sftp.copy_into_itself",
+            "a folder cannot be copied into itself",
+        ));
+    }
+    let beside = join(&dest, &name) == src;
+    let policy = if beside { Conflict::Rename } else { p.conflict };
+    let tree = remote_tree(sftp, &src).await?;
+    p.total += tree.iter().filter_map(|(_, _, s)| *s).sum::<u64>();
+
+    // A single file.
+    if let [(_, rel, Some(size))] = tree.as_slice() {
+        if rel.is_empty() {
+            let target = match remote_target(sftp, &dest, &name, policy, false).await {
+                Some((target, replace)) => {
+                    copy_file_remote(sftp, &src, &target, replace, p).await?;
+                    target
+                }
+                None => {
+                    let target = join(&dest, &name);
+                    p.add(*size, &target, false)?;
+                    target
+                }
+            };
+            p.add(0, &target, true)?;
+            return Ok(target);
+        }
+    }
+
+    let mut root = join(&dest, &name);
+    if beside {
+        root = unique_remote(sftp, &dest, &name).await;
+    } else if let Ok(m) = sftp.metadata(root.clone()).await {
+        // A file is in the way of the folder: as for uploads.
+        if !m.is_dir() && policy == Conflict::Rename {
+            root = unique_remote(sftp, &dest, &name).await;
+        }
+    }
+    let mut fresh = HashSet::new();
+    if !sftp.try_exists(root.clone()).await.unwrap_or(false) {
+        sftp.create_dir(root.clone()).await.map_err(sftp_err)?;
+        fresh.insert(root.clone());
+    }
+    for (from, rel, size) in &tree {
+        if rel.is_empty() {
+            continue;
+        }
+        let (rdir, n) = match rel.rsplit_once('/') {
+            Some((d, n)) => (join(&root, d), n),
+            None => (root.clone(), rel.as_str()),
+        };
+        let is_fresh = fresh.contains(&rdir);
+        match size {
+            None => {
+                let to = join(&rdir, n);
+                if is_fresh || !sftp.try_exists(to.clone()).await.unwrap_or(false) {
+                    sftp.create_dir(to.clone()).await.map_err(sftp_err)?;
+                    fresh.insert(to);
+                }
+            }
+            Some(size) => match remote_target(sftp, &rdir, n, policy, is_fresh).await {
+                Some((target, replace)) => {
+                    copy_file_remote(sftp, from, &target, replace, p).await?
+                }
+                None => p.add(*size, &join(&rdir, n), false)?,
+            },
+        }
+    }
+    p.add(0, &root, true)?;
+    Ok(root)
+}
+
+/// [`upload_file`] with a remote source: through a temporary name next to
+/// `target`, keeping the source's permission bits (scripts stay executable).
+async fn copy_file_remote(
+    sftp: &SftpSession,
+    from: &str,
+    target: &str,
+    replace: bool,
+    p: &mut Progress<'_>,
+) -> Result<()> {
+    let (dir, name) = split_remote(target);
+    let part = join(dir, &part_name(name, &part_tag()));
+    let r = async {
+        let mut src = sftp.open(from).await.map_err(sftp_err)?;
+        let mut dst = sftp.create(part.clone()).await.map_err(sftp_err)?;
+        copy(&mut src, &mut dst, target, p).await?;
+        dst.shutdown().await?;
+        if let Some(mode) = sftp.metadata(from).await.ok().and_then(|m| m.permissions) {
+            let attrs = FileAttributes {
+                permissions: Some(mode & 0o7777),
+                ..FileAttributes::empty()
+            };
+            let _ = sftp.set_metadata(part.clone(), attrs).await;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = r {
+        let _ = sftp.remove_file(part).await;
+        return Err(e);
+    }
+    let r = commit_remote(sftp, &part, target, replace).await;
+    if r.is_err() && sftp.try_exists(target).await.unwrap_or(true) {
+        let _ = sftp.remove_file(part).await;
+    }
+    r
+}
+
+/// The start of a remote file for viewing: up to `max` bytes, and whether it is longer.
+pub async fn read_head(sftp: &SftpSession, path: &str, max: usize) -> Result<(Vec<u8>, u64, bool)> {
+    let size = sftp.metadata(path).await.map_err(sftp_err)?.len();
+    let mut f = sftp.open(path).await.map_err(sftp_err)?;
+    let mut out = Vec::with_capacity(max.min(size as usize));
+    let mut buf = vec![0u8; CHUNK.min(max.max(1))];
+    while out.len() < max {
+        let n = f.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n.min(max - out.len())]);
+    }
+    let truncated = (out.len() as u64) < size;
+    Ok((out, size, truncated))
+}
+
 /// Remote counterpart of [`unique`].
 async fn unique_remote(sftp: &SftpSession, dir: &str, name: &str) -> String {
     let first = join(dir, name);

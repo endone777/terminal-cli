@@ -211,6 +211,90 @@ pub async fn sftp_upload(
     Ok(id)
 }
 
+/// Copies remote files/folders into `remote_dir` on the same server, in the background.
+#[tauri::command]
+pub async fn sftp_copy(
+    hub: State<'_, Arc<SftpHub>>,
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    paths: Vec<String>,
+    remote_dir: String,
+    on_event: Channel<TransferEvent>,
+) -> Result<String> {
+    let s = hub.get(&manager, &session_id).await?;
+    let (id, cancel) = hub.register();
+    let hub = hub.inner().clone();
+    let tid = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let emit = |e: TransferEvent| {
+            let _ = on_event.send(e);
+        };
+        let r = async {
+            let mut progress = Progress::new(&cancel, &emit);
+            progress.conflict =
+                transfer::Conflict::from_config(&crate::config::load().sftp.conflict);
+            for path in &paths {
+                transfer::copy_remote(&s, path, &remote_dir, &mut progress).await?;
+            }
+            Ok(())
+        }
+        .await;
+        emit(finish_event(r));
+        hub.finish(&tid);
+    });
+    Ok(id)
+}
+
+/// The resolved path and whether it is a folder; None when it does not exist.
+#[tauri::command]
+pub async fn sftp_stat(
+    hub: State<'_, Arc<SftpHub>>,
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    path: String,
+) -> Result<Option<(String, bool)>> {
+    let s = hub.get(&manager, &session_id).await?;
+    match s.metadata(path.clone()).await {
+        Ok(m) => Ok(Some((sftp::realpath(&s, &path).await?, m.is_dir()))),
+        Err(_) => Ok(None),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHead {
+    pub text: String,
+    pub size: u64,
+    pub truncated: bool,
+    /// A NUL byte near the start: shown as "binary" instead of text.
+    pub binary: bool,
+}
+
+/// The start of a file for the viewer (F3).
+#[tauri::command]
+pub async fn sftp_read(
+    hub: State<'_, Arc<SftpHub>>,
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    path: String,
+    max: Option<usize>,
+) -> Result<FileHead> {
+    let s = hub.get(&manager, &session_id).await?;
+    let (bytes, size, truncated) =
+        transfer::read_head(&s, &path, max.unwrap_or(1 << 20).min(8 << 20)).await?;
+    let binary = bytes.iter().take(8192).any(|&b| b == 0);
+    Ok(FileHead {
+        text: if binary {
+            String::new()
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        },
+        size,
+        truncated,
+        binary,
+    })
+}
+
 #[tauri::command]
 pub fn transfer_cancel(hub: State<'_, Arc<SftpHub>>, id: String) {
     if let Some(f) = hub.cancels.lock().unwrap().get(&id) {

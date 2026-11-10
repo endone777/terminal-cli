@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { ResizeHandle, usePanelWidth } from "@/components/layout/ResizeHandle";
 import { formatError, useT } from "@/i18n";
 import { writeClipboard } from "@/lib/clipboard";
 import {
@@ -289,13 +290,13 @@ export function DbPane({ paneId, tabId }: { paneId: string; tabId: string }) {
         <Connecting view={view} />
       ) : (
         <div className="flex min-h-0 flex-1">
-          <div className="w-60 shrink-0 border-r border-line bg-surface/60">
+          <ExplorerColumn>
             <Explorer
               view={view}
               schema={view.schema}
               onInsert={(text) => editor.current?.insert(text)}
             />
-          </div>
+          </ExplorerColumn>
           <div className="flex min-w-0 flex-1 flex-col">
             <div style={{ height: editorH }} className="shrink-0">
               <SqlEditor
@@ -922,6 +923,28 @@ function ResultView({ view, tab }: { view: DbView; tab: ResultTab }) {
   );
 }
 
+/** The schema tree beside the editor, with a draggable right edge. */
+function ExplorerColumn({ children }: { children: React.ReactNode }) {
+  const [width, setWidth] = usePanelWidth("db.explorer", 240, {
+    min: 160,
+    max: 700,
+    zoomed: false,
+  });
+  return (
+    <div style={{ width }} className="relative shrink-0 border-r border-line bg-surface/60">
+      <ResizeHandle
+        edge="right"
+        width={width}
+        min={160}
+        max={700}
+        initial={240}
+        onChange={setWidth}
+      />
+      {children}
+    </div>
+  );
+}
+
 function Empty() {
   const t = useT();
   return (
@@ -946,8 +969,20 @@ function HistoryPanel({
   const t = useT();
   const [q, setQ] = useState("");
   const items = view.history.filter((h) => !q || h.sql.toLowerCase().includes(q.toLowerCase()));
+  const [width, setWidth] = usePanelWidth("db.history", 288, { min: 200, max: 900, zoomed: false });
   return (
-    <div className="flex w-72 shrink-0 flex-col border-l border-line bg-surface">
+    <div
+      style={{ width }}
+      className="relative flex shrink-0 flex-col border-l border-line bg-surface"
+    >
+      <ResizeHandle
+        edge="left"
+        width={width}
+        min={200}
+        max={900}
+        initial={288}
+        onChange={setWidth}
+      />
       <div className="flex items-center gap-2 border-b border-line px-2 py-1.5">
         <input
           autoFocus

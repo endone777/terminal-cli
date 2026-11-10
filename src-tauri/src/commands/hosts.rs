@@ -94,6 +94,16 @@ pub fn hosts_arrange(
     store.arrange_hosts(&folder, &ids)
 }
 
+/// Pins a host to the top of the sidebar, or unpins it.
+#[tauri::command]
+pub fn hosts_set_favorite(
+    store: State<'_, Arc<HostStore>>,
+    id: String,
+    favorite: bool,
+) -> Result<()> {
+    store.set_favorite(&id, favorite)
+}
+
 /// Orders sibling folders (drag and drop).
 #[tauri::command]
 pub fn folders_arrange(store: State<'_, Arc<HostStore>>, paths: Vec<String>) -> Result<()> {

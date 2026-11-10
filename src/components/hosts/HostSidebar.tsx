@@ -14,18 +14,32 @@ import {
   Plus,
   Search,
   Server,
+  Star,
   Trash2,
   X,
   type LucideProps,
 } from "lucide-react";
-import { useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 
 import { ContextMenu } from "@/components/layout/ContextMenu";
 import { FOLDER_ICONS } from "@/components/hosts/folderIcons";
 import { formatError, t, useT } from "@/i18n";
-import { allHosts, arranged, buildTree, gridOf, type FolderNode } from "@/lib/folderTree";
+import {
+  allHosts,
+  arranged,
+  buildTree,
+  filterTree,
+  folderMatches,
+  gridOf,
+  hostMatches,
+  kindFits,
+  searchWords,
+  type FolderNode,
+  type KindFilter,
+} from "@/lib/folderTree";
 import type { Host } from "@/lib/ipc";
 import { newId } from "@/lib/panes";
+import { keepVisible } from "@/lib/scroll";
 import { connectHost, quickConnect } from "@/lib/ssh";
 import { hostAddress, hostLabel, looksLikeDestination, useHosts } from "@/stores/hosts";
 import { useTabs } from "@/stores/tabs";
@@ -35,27 +49,80 @@ import { useUi } from "@/stores/ui";
 type Drag = { kind: "host"; id: string } | { kind: "folder"; path: string };
 let dragging: Drag | null = null;
 
+/** Per-viewer sidebar choices, kept in localStorage (may be unavailable). */
+function stored<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function useStored<T>(key: string, fallback: T) {
+  const [value, setValue] = useState<T>(() => stored(key, fallback));
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Not remembered, still works.
+    }
+  }, [key, value]);
+  return [value, setValue] as const;
+}
+
+const RECENT = 5;
+
+/** Hosts in the order the tree draws them: subfolders first, then the folder's own. */
+const inDrawOrder = (n: FolderNode): Host[] => [...n.children.flatMap(inDrawOrder), ...n.hosts];
+
 export function HostSidebar() {
   const t = useT();
   const hosts = useHosts((s) => s.hosts);
   const folders = useHosts((s) => s.folders);
   const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [rootOver, setRootOver] = useState(false);
+  const [kindChoice, setKind] = useStored<KindFilter>("orbit.hosts.kind", "all");
+  const [closed, setClosed] = useStored<Record<string, boolean>>("orbit.hosts.sections", {});
+
+  // The servers / databases switch only matters when there are both.
+  const mixed =
+    hosts.some((h) => h.kind === "postgres") && hosts.some((h) => h.kind !== "postgres");
+  const kind: KindFilter = mixed ? kindChoice : "all";
+  const fits = (h: Host) => kindFits(h, kind);
 
   const tree = useMemo(() => buildTree(folders, hosts), [folders, hosts]);
-  const q = query.trim().toLowerCase();
-  const found = useMemo(
+  const words = useMemo(() => searchWords(query), [query]);
+  const searching = words.length > 0;
+  const shown = useMemo(
     () =>
-      q
-        ? allHosts(tree).filter((h) =>
-            [h.name, h.host, h.user, h.group, `${h.user}@${h.host}:${h.port}`].some((v) =>
-              v.toLowerCase().includes(q),
-            ),
-          )
-        : [],
-    [q, tree],
+      searching
+        ? filterTree(tree, (h) => hostMatches(h, words), {
+            whole: (p) => folderMatches(p, words),
+            base: (h) => kindFits(h, kind),
+          })
+        : filterTree(tree, (h) => kindFits(h, kind), { keepEmpty: kind === "all" }),
+    [tree, words, searching, kind],
   );
+  const found = useMemo(() => (searching && shown ? inDrawOrder(shown) : []), [searching, shown]);
+  const active = found[Math.min(cursor, found.length - 1)]?.id ?? null;
+  useEffect(() => setCursor(0), [query, kind]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(
+    () => keepVisible(listRef.current, listRef.current?.querySelector("[data-active]")),
+    [active],
+  );
+
+  const favorites = hosts
+    .filter((h) => h.favorite && fits(h))
+    .sort((a, b) => hostLabel(a).localeCompare(hostLabel(b), undefined, { sensitivity: "base" }));
+  const recent = hosts
+    .filter((h) => h.lastUsed && !h.favorite && fits(h))
+    .sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0))
+    .slice(0, RECENT);
+  const toggleSection = (id: string) => setClosed((c) => ({ ...c, [id]: !c[id] }));
 
   const importConfig = async () => {
     try {
@@ -110,14 +177,49 @@ export function HostSidebar() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              if (found[0]) connectHost(found[0]);
-              else if (looksLikeDestination(query)) quickConnect(query);
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = found.length;
+                if (n)
+                  setCursor((c) => (Math.min(c, n - 1) + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+              } else if (e.key === "Escape" && query) {
+                e.stopPropagation();
+                setQuery("");
+              } else if (e.key === "Enter") {
+                const h = found.find((x) => x.id === active);
+                if (h) connectHost(h);
+                else if (looksLikeDestination(query)) quickConnect(query);
+              }
             }}
             placeholder={t("hosts.search")}
             className="w-full bg-transparent py-1.5 text-fg outline-none placeholder:text-muted"
           />
+          {query && (
+            <button className="text-muted hover:text-fg" onClick={() => setQuery("")}>
+              <X size={12} />
+            </button>
+          )}
         </div>
+        {mixed && (
+          <div className="mt-1.5 flex rounded-md bg-surface-2/60 p-0.5 text-[11.5px]">
+            {(["all", "servers", "databases"] as const).map((k) => (
+              <button
+                key={k}
+                onClick={() => setKind(k)}
+                className={`flex flex-1 items-center justify-center gap-1 rounded px-1 py-0.5 transition ${
+                  kind === k ? "bg-bg text-fg shadow-sm" : "text-muted hover:text-fg"
+                }`}
+              >
+                {k === "servers" && <Server size={11} />}
+                {k === "databases" && <Database size={11} />}
+                {t(`hosts.filter.${k}`)}
+                <span className="text-[10px] text-muted">
+                  {hosts.filter((h) => kindFits(h, k)).length}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {notice && (
@@ -127,6 +229,7 @@ export function HostSidebar() {
       )}
 
       <div
+        ref={listRef}
         className={`min-h-0 flex-1 overflow-y-auto px-1 pb-6 ${rootOver ? "bg-accent/5" : ""}`}
         onDragOver={(e) => {
           if (!dragging || e.defaultPrevented) return;
@@ -139,9 +242,9 @@ export function HostSidebar() {
         {hosts.length === 0 && folders.length === 0 && (
           <EmptyState onImport={() => void importConfig()} />
         )}
-        {q ? (
-          found.length ? (
-            found.map((h) => <HostRow key={h.id} host={h} showPath onError={fail} />)
+        {searching ? (
+          found.length && shown ? (
+            <FolderBody node={shown} depth={0} onError={fail} search={{ active }} />
           ) : (
             <div className="px-3 py-4 text-center text-xs text-muted">
               {looksLikeDestination(query) ? (
@@ -154,9 +257,100 @@ export function HostSidebar() {
             </div>
           )
         ) : (
-          <FolderBody node={tree} depth={0} onError={fail} />
+          <>
+            {favorites.length > 0 && (
+              <Section
+                title={t("hosts.favorites")}
+                icon={<Star size={11} />}
+                count={favorites.length}
+                closed={!!closed.favorites}
+                onToggle={() => toggleSection("favorites")}
+                onDropHost={(id) => void useHosts.getState().setFavorite(id, true).catch(fail)}
+              >
+                {favorites.map((h) => (
+                  <HostRow key={h.id} host={h} showPath onError={fail} />
+                ))}
+              </Section>
+            )}
+            {recent.length > 0 && (
+              <Section
+                title={t("hosts.recent")}
+                count={recent.length}
+                closed={!!closed.recent}
+                onToggle={() => toggleSection("recent")}
+              >
+                {recent.map((h) => (
+                  <HostRow key={h.id} host={h} showPath onError={fail} />
+                ))}
+              </Section>
+            )}
+            {(favorites.length > 0 || recent.length > 0) && (
+              <div className="mx-2 my-1 border-t border-line/60" />
+            )}
+            {shown && <FolderBody node={shown} depth={0} onError={fail} />}
+          </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Search results: every folder open, nothing draggable, one row picked for Enter. */
+interface SearchView {
+  active: string | null;
+}
+
+/** A collapsible group above the tree (favorites, recent). */
+function Section({
+  title,
+  icon,
+  count,
+  closed,
+  onToggle,
+  onDropHost,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  count: number;
+  closed: boolean;
+  onToggle: () => void;
+  /** A host dropped here (favorites pin it); without it a drop does nothing. */
+  onDropHost?: (id: string) => void;
+  children: React.ReactNode;
+}) {
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={`rounded-md ${over ? "bg-accent/10 ring-1 ring-accent/40" : ""}`}
+      onDragOver={(e) => {
+        if (dragging?.kind !== "host") return;
+        // Taken here so the tree below never moves the host into another folder.
+        e.preventDefault();
+        e.stopPropagation();
+        if (onDropHost) setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        if (dragging?.kind !== "host") return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(false);
+        const id = dragging.id;
+        dragging = null;
+        onDropHost?.(id);
+      }}
+    >
+      <div
+        onClick={onToggle}
+        className="flex cursor-default items-center gap-1 rounded-md py-1 pr-2 pl-1 text-[11px] font-semibold tracking-wide text-muted uppercase hover:bg-surface-2/70"
+      >
+        {closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+        {icon}
+        <span className="flex-1">{title}</span>
+        <span className="text-[10.5px] font-normal">{count}</span>
+      </div>
+      {!closed && children}
     </div>
   );
 }
@@ -166,19 +360,27 @@ function FolderBody({
   node,
   depth,
   onError,
+  search,
 }: {
   node: FolderNode;
   depth: number;
   onError: (e: unknown) => void;
+  search?: SearchView;
 }) {
   return (
     <>
       {node.children.map((c) => (
-        <FolderItem key={c.path} node={c} depth={depth} onError={onError} />
+        <FolderItem key={c.path} node={c} depth={depth} onError={onError} search={search} />
       ))}
       {node.hosts.map((h) => (
         <div key={h.id} style={{ paddingLeft: depth * 12 }}>
-          <HostRow host={h} siblings={node.hosts} onError={onError} />
+          <HostRow
+            host={h}
+            siblings={search ? undefined : node.hosts}
+            locked={!!search}
+            active={search?.active === h.id}
+            onError={onError}
+          />
         </div>
       ))}
     </>
@@ -208,15 +410,17 @@ function FolderItem({
   node,
   depth,
   onError,
+  search,
 }: {
   node: FolderNode;
   depth: number;
   onError: (e: unknown) => void;
+  search?: SearchView;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [over, setOver] = useState<"before" | "into" | "after" | null>(null);
-  const collapsed = node.folder?.collapsed ?? false;
+  const collapsed = !search && (node.folder?.collapsed ?? false);
   const Icon = (node.folder?.icon && FOLDER_ICONS[node.folder.icon]) || null;
   const count = allHosts(node).length;
   const color = node.folder?.color ?? undefined;
@@ -224,7 +428,7 @@ function FolderItem({
   return (
     <div>
       <div
-        draggable
+        draggable={!search}
         onDragStart={(e) => {
           dragging = { kind: "folder", path: node.path };
           e.dataTransfer.effectAllowed = "move";
@@ -256,7 +460,7 @@ function FolderItem({
               : placeFolderBeside(node.path, where === "after");
           void done.catch(onError);
         }}
-        onClick={() => void useHosts.getState().toggleFolder(node.path)}
+        onClick={() => !search && void useHosts.getState().toggleFolder(node.path)}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -342,12 +546,12 @@ function FolderItem({
             {
               label: t("folders.delete"),
               danger: true,
-              run: () => void deleteFolder(node.path, count).catch(onError),
+              run: () => void deleteFolder(node.path).catch(onError),
             },
           ]}
         />
       )}
-      {!collapsed && <FolderBody node={node} depth={depth + 1} onError={onError} />}
+      {!collapsed && <FolderBody node={node} depth={depth + 1} onError={onError} search={search} />}
     </div>
   );
 }
@@ -421,7 +625,11 @@ async function renameFolder(path: string) {
   await useHosts.getState().moveFolder(path, parent ? `${parent}/${next}` : next);
 }
 
-async function deleteFolder(path: string, count: number) {
+async function deleteFolder(path: string) {
+  // All hosts inside, also those the servers / databases switch hides.
+  const count = useHosts
+    .getState()
+    .hosts.filter((h) => h.group === path || h.group.startsWith(`${path}/`)).length;
   const ok = await useUi.getState().askConfirm({
     title: t("folders.deleteTitle", { name: path.slice(path.lastIndexOf("/") + 1) }),
     detail: count ? t("folders.deleteText", { n: count }) : undefined,
@@ -475,11 +683,17 @@ function HostRow({
   host,
   siblings,
   showPath,
+  locked,
+  active,
   onError,
 }: {
   host: Host;
   siblings?: Host[];
   showPath?: boolean;
+  /** Not draggable (search results). */
+  locked?: boolean;
+  /** The row Enter connects to. */
+  active?: boolean;
   onError: (e: unknown) => void;
 }) {
   const t = useT();
@@ -495,7 +709,8 @@ function HostRow({
 
   return (
     <div
-      draggable={!showPath}
+      draggable={!showPath && !locked}
+      data-active={active || undefined}
       onDragStart={(e) => {
         dragging = { kind: "host", id: host.id };
         e.dataTransfer.effectAllowed = "move";
@@ -510,6 +725,8 @@ function HostRow({
       }}
       onDragLeave={() => setDrop(null)}
       onDrop={(e) => {
+        // Rows outside the tree (favorites, recent) leave the drop to their section.
+        if (!siblings) return;
         e.preventDefault();
         e.stopPropagation();
         const after = drop === "after";
@@ -517,7 +734,9 @@ function HostRow({
         void dropInto(host.group, host, after).catch(onError);
       }}
       onDoubleClick={() => connectHost(host)}
-      className={`group relative flex cursor-default items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-surface-2/70 ${
+      className={`group relative flex cursor-default items-center gap-2.5 rounded-lg px-2 py-2 transition-colors ${
+        active ? "bg-accent/15" : "hover:bg-surface-2/70"
+      } ${
         drop === "before"
           ? "before:absolute before:inset-x-1 before:top-0 before:h-0.5 before:bg-accent"
           : ""
@@ -539,6 +758,9 @@ ${t("hosts.dblClick")}`}
           {(host.passwordSaved || host.passphraseSaved) && (
             <KeyRound size={10} className="shrink-0 text-muted" />
           )}
+          {host.favorite && (
+            <Star size={10} className="shrink-0 fill-current text-amber-400 group-hover:hidden" />
+          )}
         </div>
         <div className="truncate text-[11px] text-muted">
           {showPath && host.group ? `${host.group} · ` : ""}
@@ -548,6 +770,14 @@ ${t("hosts.dblClick")}`}
       <div className="hidden items-center group-hover:flex">
         <SmallButton title={t("common.connect")} onClick={() => connectHost(host)}>
           <Play size={12} />
+        </SmallButton>
+        <SmallButton
+          title={t(host.favorite ? "hosts.unfavorite" : "hosts.favorite")}
+          onClick={() =>
+            void useHosts.getState().setFavorite(host.id, !host.favorite).catch(onError)
+          }
+        >
+          <Star size={12} className={host.favorite ? "fill-current text-amber-400" : ""} />
         </SmallButton>
         {host.kind !== "vnc" && (
           <SmallButton title={t("vnc.viaHost")} onClick={() => void openVncVia(host)}>

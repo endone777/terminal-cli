@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Cpu, HardDrive, Monitor, Server, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { ResizeHandle, usePanelWidth } from "@/components/layout/ResizeHandle";
 import { useT } from "@/i18n";
 import type { ProcessInfo, Snapshot } from "@/lib/ipc";
 import {
@@ -25,9 +26,21 @@ export function ResourcePanel() {
   const key = useMetrics((s) => s.key);
   const theme = useTheme();
   const remote = key?.startsWith("ssh:") ?? false;
+  const [width, setWidth] = usePanelWidth("monitor", 340, { min: 280, max: 1000 });
 
   return (
-    <aside className="ui-chrome animate-slide-right panel-card flex h-full w-[340px] shrink-0 flex-col bg-surface">
+    <aside
+      style={{ width }}
+      className="ui-chrome animate-slide-right panel-card relative flex h-full shrink-0 flex-col bg-surface"
+    >
+      <ResizeHandle
+        edge="left"
+        width={width}
+        min={280}
+        max={1000}
+        initial={340}
+        onChange={setWidth}
+      />
       <div className="flex h-9 items-center gap-2 pr-1.5 pl-3">
         {remote ? (
           <Server size={13} className="text-accent" />

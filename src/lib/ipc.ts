@@ -62,6 +62,8 @@ export interface Host {
   kind: HostKind;
   /** Settings of the kind (PostgreSQL: DbHostOptions). */
   options: Record<string, unknown>;
+  /** Pinned to the top of the sidebar (changed with hostsSetFavorite, not hostsSave). */
+  favorite: boolean;
 }
 
 export type HostKind = "ssh" | "sftp" | "vnc" | "postgres";
@@ -382,6 +384,8 @@ export const ipc = {
   foldersDelete: (path: string) => invoke<void>("folders_delete", { path }),
   foldersArrange: (paths: string[]) => invoke<void>("folders_arrange", { paths }),
   hostsArrange: (folder: string, ids: string[]) => invoke<void>("hosts_arrange", { folder, ids }),
+  hostsSetFavorite: (id: string, favorite: boolean) =>
+    invoke<void>("hosts_set_favorite", { id, favorite }),
   hostsImportSshConfig: () => invoke<number>("hosts_import_ssh_config"),
   metricsSubscribe(
     source: MetricsSource,
@@ -455,6 +459,26 @@ export const ipc = {
     ch.onmessage = onEvent;
     return invoke<string>("sftp_upload", { sessionId, local, remoteDir, onEvent: ch });
   },
+  /** Copies on the server into `remoteDir`, in the background like a transfer. */
+  sftpCopy(
+    sessionId: string,
+    paths: string[],
+    remoteDir: string,
+    onEvent: (e: TransferEvent) => void,
+  ) {
+    const ch = new Channel<TransferEvent>();
+    ch.onmessage = onEvent;
+    return invoke<string>("sftp_copy", { sessionId, paths, remoteDir, onEvent: ch });
+  },
+  sftpRead: (sessionId: string, path: string, max?: number) =>
+    invoke<{ text: string; size: number; truncated: boolean; binary: boolean }>("sftp_read", {
+      sessionId,
+      path,
+      max,
+    }),
+  /** [resolved path, is a folder], or null when nothing is there. */
+  sftpStat: (sessionId: string, path: string) =>
+    invoke<[string, boolean] | null>("sftp_stat", { sessionId, path }),
   transferCancel: (id: string) => invoke<void>("transfer_cancel", { id }),
   sftpEdit(
     sessionId: string,

@@ -139,6 +139,8 @@ export interface Config {
   };
   /** Shortcut overrides: action id → combos (empty array = unbound). */
   keybindings: Record<string, string[]>;
+  /** Bumped when a migration changes saved values (see `fromFile`). */
+  configVersion: number;
 }
 
 export const defaultConfig: Config = {
@@ -191,7 +193,7 @@ export const defaultConfig: Config = {
   suggest: {
     enabled: true,
     ghostText: true,
-    autoShow: true,
+    autoShow: false,
     acceptKey: "capslock",
     maxItems: 8,
     history: true,
@@ -219,6 +221,7 @@ export const defaultConfig: Config = {
   sqlTemplates: [],
   db: { lockTimeoutSeconds: 5, idleTransactionSeconds: 60 },
   keybindings: {},
+  configVersion: 1,
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>

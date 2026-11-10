@@ -6,6 +6,7 @@ import { useTabs } from "@/stores/tabs";
 
 /** Opens a saved host the way its kind says: terminal, files, or remote desktop. */
 export function connectHost(host: Host) {
+  useHosts.getState().markUsed(host.id);
   if (host.kind === "postgres") {
     useTabs.getState().openTab({
       db: { target: { type: "host", hostId: host.id }, label: hostLabel(host), color: host.color },

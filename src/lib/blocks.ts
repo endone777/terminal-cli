@@ -26,6 +26,9 @@ export type BlockPart = "command" | "output" | "all";
 
 const MAX_BLOCKS = 1000;
 
+/** Commands whose whole job is to clear the screen. */
+const CLEARS = /^\s*(?:command\s+)?(?:clear|reset|tput\s+(?:clear|reset))(?:\s|$)/;
+
 export class BlockList {
   private items: Block[] = [];
   private nextId = 1;
@@ -83,6 +86,24 @@ export class BlockList {
     this.selected.delete(b.id);
     b.output?.dispose();
     b.end?.dispose();
+  }
+
+  /**
+   * The screen is erased from buffer line `from` down (ED, e.g. `clear` or Ctrl+L):
+   * xterm blanks those lines in place and keeps their markers, so the finished
+   * blocks drawn there would linger over the new output. A running command that
+   * clears the screen itself (watch, vite, tsc -w) keeps its block; only
+   * `clear` / `reset` go with what they erased.
+   */
+  erased(from: number) {
+    const gone = this.list().filter((b) =>
+      b.end === null
+        ? b.prompt.line >= from && CLEARS.test(b.command)
+        : b.prompt.line >= from || this.endLine(b) > from,
+    );
+    if (!gone.length) return;
+    for (const b of gone) this.drop(b);
+    this.changed();
   }
 
   /** Blocks still in the buffer (markers of trimmed or cleared lines are disposed). */

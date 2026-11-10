@@ -5,7 +5,7 @@ import { ipc, type RemoteEntry, type TransferEvent } from "@/lib/ipc";
 
 export interface Transfer {
   id: string;
-  kind: "upload" | "download";
+  kind: "upload" | "download" | "copy";
   label: string;
   done: number;
   total: number;
@@ -40,12 +40,49 @@ interface FilesState {
   refresh: (sessionId: string) => Promise<void>;
   download: (sessionId: string, paths: string[], localDir: string | null) => Promise<void>;
   upload: (sessionId: string, local: string[], remoteDir: string) => Promise<void>;
+  /** Copies on the server (F5). */
+  copy: (sessionId: string, paths: string[], remoteDir: string) => Promise<void>;
+  sort: FileSort;
+  setSort: (key: FileSort["key"]) => void;
   cancel: (id: string) => void;
   clearFinished: () => void;
   notify: (text: string | null) => void;
 }
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+export interface FileSort {
+  key: "name" | "size" | "mtime";
+  desc: boolean;
+}
+
+const SORT_KEY = "orbit.files.sort";
+
+function storedSort(): FileSort {
+  try {
+    const v = JSON.parse(localStorage.getItem(SORT_KEY) ?? "null") as FileSort | null;
+    if (v && ["name", "size", "mtime"].includes(v.key)) return { key: v.key, desc: !!v.desc };
+  } catch {
+    // Default below.
+  }
+  return { key: "name", desc: false };
+}
+
+/** Folders first (also in reverse order, as in Midnight Commander), then by the key. */
+export function sortEntries(entries: RemoteEntry[], sort: FileSort): RemoteEntry[] {
+  const byName = (a: RemoteEntry, b: RemoteEntry) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  const cmp = (a: RemoteEntry, b: RemoteEntry) =>
+    sort.key === "size"
+      ? a.size - b.size || byName(a, b)
+      : sort.key === "mtime"
+        ? a.mtime - b.mtime || byName(a, b)
+        : byName(a, b);
+  return [...entries].sort((a, b) => {
+    const dirs = Number(isDirEntry(b)) - Number(isDirEntry(a));
+    return dirs || (sort.desc ? -cmp(a, b) : cmp(a, b));
+  });
+}
 
 export const useFiles = create<FilesState>((set, get) => {
   const patchTransfer = (id: string, p: Partial<Transfer>) =>
@@ -197,6 +234,34 @@ export const useFiles = create<FilesState>((set, get) => {
           if (get().folders[sessionId]?.path === remoteDir) void get().refresh(sessionId);
         },
       );
+    },
+
+    async copy(sessionId, paths, remoteDir) {
+      const label =
+        paths.length === 1
+          ? (paths[0].split("/").pop() ?? paths[0])
+          : t("files.nItems", { n: paths.length });
+      await start(
+        "copy",
+        sessionId,
+        label,
+        (cb) => ipc.sftpCopy(sessionId, paths, remoteDir, cb),
+        // The target may be written differently from the listed path ("dir/", "~/…"): just refresh.
+        () => void get().refresh(sessionId),
+      );
+    },
+
+    sort: storedSort(),
+    setSort(key) {
+      // The same column again flips the direction; size and date start from the largest / newest.
+      const cur = get().sort;
+      const sort = cur.key === key ? { key, desc: !cur.desc } : { key, desc: key !== "name" };
+      set({ sort });
+      try {
+        localStorage.setItem(SORT_KEY, JSON.stringify(sort));
+      } catch {
+        // Not remembered.
+      }
     },
 
     cancel(id) {

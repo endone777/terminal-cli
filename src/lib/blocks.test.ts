@@ -97,6 +97,37 @@ describe("BlockList", () => {
 });
 
 describe("formatDuration", () => {
+  it("drops the blocks an erase blanked, keeping those above", () => {
+    const b = list();
+    b.select(3);
+    b.erased(15);
+    expect(b.list().map((x) => x.command)).toEqual(["ls"]);
+    expect(b.selected.size).toBe(0);
+    b.erased(10);
+    expect(b.list()).toHaveLength(1);
+  });
+
+  it("keeps a running command that clears the screen, but not `clear` itself", () => {
+    const b = list();
+    const run = (command: string, line: number): CommandRecord => ({
+      prompt: marker(line),
+      output: marker(line + 1),
+      started: 0,
+      startedAt: 0,
+      command,
+      hidden: false,
+      cwd: "/tmp",
+    });
+    b.start(run("npx vite", 30));
+    b.erased(25);
+    expect(b.list().map((x) => x.command)).toEqual(["ls", "git status", "npx vite"]);
+    const clear = run("clear", 40);
+    b.start(clear);
+    b.erased(40);
+    expect(b.list().map((x) => x.command)).toEqual(["ls", "git status", "npx vite"]);
+    expect(b.finish(clear, 0, marker(41), 0)).toBeUndefined();
+  });
+
   it("formats short and long durations", () => {
     expect(formatDuration(0.42)).toBe("0.4s");
     expect(formatDuration(12.4)).toBe("12s");

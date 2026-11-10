@@ -313,6 +313,12 @@ export default function App() {
 
   return (
     <div
+      // overflow-hidden still scrolls from code (focus, scrollIntoView, find in page),
+      // which slides the whole UI out of the window; keep it in place.
+      onScroll={(e) => {
+        e.currentTarget.scrollTop = 0;
+        e.currentTarget.scrollLeft = 0;
+      }}
       className={`app-root flex h-full flex-col overflow-hidden ${translucent ? "" : "bg-bg"} ${rounded ? "rounded-[10px] border border-line" : ""}`}
     >
       {focusMode ? (

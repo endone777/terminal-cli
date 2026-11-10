@@ -52,6 +52,9 @@ pub struct Host {
     /// Settings of the kind, e.g. for "postgres": database, sslMode, readOnly.
     #[serde(default = "empty_options")]
     pub options: serde_json::Value,
+    /// Pinned to the top of the sidebar (set with `set_favorite`, not by `save`).
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 fn empty_options() -> serde_json::Value {
@@ -95,7 +98,7 @@ CREATE TABLE IF NOT EXISTS hosts (
 
 const COLUMNS: &str =
     "id, name, grp, host, port, user, auth, key_path, jump_host_id, color, notes, \
-                       password_saved, passphrase_saved, last_used, position, kind, options";
+                       password_saved, passphrase_saved, last_used, position, kind, options, favorite";
 
 fn from_row(r: &Row) -> rusqlite::Result<Host> {
     let auth: String = r.get(6)?;
@@ -117,6 +120,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Host> {
         position: r.get(14)?,
         kind: r.get(15)?,
         options: serde_json::from_str(&r.get::<_, String>(16)?).unwrap_or_else(|_| empty_options()),
+        favorite: r.get(17)?,
     })
 }
 
@@ -170,6 +174,14 @@ impl HostStore {
             .map_err(other)?;
         if !has_options {
             db.execute_batch("ALTER TABLE hosts ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
+                .map_err(other)?;
+        }
+        let has_favorite = db
+            .prepare("SELECT 1 FROM pragma_table_info('hosts') WHERE name = 'favorite'")
+            .and_then(|mut st| st.exists([]))
+            .map_err(other)?;
+        if !has_favorite {
+            db.execute_batch("ALTER TABLE hosts ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
                 .map_err(other)?;
         }
         Ok(Self { db: Mutex::new(db) })
@@ -280,6 +292,16 @@ impl HostStore {
             "UPDATE hosts SET last_used = ?2 WHERE id = ?1",
             params![id, now()],
         );
+    }
+
+    pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE hosts SET favorite = ?2 WHERE id = ?1",
+            params![id, favorite],
+        )
+        .map_err(other)?;
+        Ok(())
     }
 
     pub fn set_secret_flag(&self, id: &str, kind: SecretKind, saved: bool) -> Result<()> {
@@ -405,6 +427,7 @@ mod tests {
             position: 0,
             kind: "ssh".into(),
             options: serde_json::json!({}),
+            favorite: false,
         }
     }
 
@@ -440,6 +463,22 @@ mod tests {
 
         s.delete(&b.id).unwrap();
         assert_eq!(s.get(&c.id).unwrap().jump_host_id, None);
+    }
+
+    #[test]
+    fn favorite_survives_edits() {
+        let s = HostStore::in_memory().unwrap();
+        let a = s.save(host("a")).unwrap();
+        s.set_favorite(&a.id, true).unwrap();
+        let mut edited = s.get(&a.id).unwrap();
+        assert!(edited.favorite);
+        // The editor sends what it has; a save does not change the flag.
+        edited.name = "renamed".into();
+        edited.favorite = false;
+        s.save(edited).unwrap();
+        assert!(s.get(&a.id).unwrap().favorite);
+        s.set_favorite(&a.id, false).unwrap();
+        assert!(!s.get(&a.id).unwrap().favorite);
     }
 
     #[test]
