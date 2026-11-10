@@ -104,3 +104,19 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: warn
+
+  # The Debian 12 package installed into Astra Linux 1.8 itself: every library it needs must be there.
+  astra-install:
+    needs: debian
+    runs-on: ubuntu-latest
+    container: registry.astralinux.ru/library/astra/ubi18:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: orbit-debian-amd64, path: pkg }
+      - name: Install and check libraries
+        run: |
+          cat /etc/astra_version
+          apt-get update -qq
+          apt-get install -y -qq "$(realpath "$(find pkg -name '*.deb' | head -1)")"
+          ldd /usr/bin/orbit | tee ldd.txt
+          ! grep "not found" ldd.txt
